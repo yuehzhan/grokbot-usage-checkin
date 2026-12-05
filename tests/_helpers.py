@@ -44,7 +44,31 @@ def request(url, method="GET", headers=None, body=None):
         return e.code, e.read()
 
 
-def start_server(argv, info_file, wait=60):
+def wait_server_ready(url, wait=60, proc=None):
+    """Wait until `/api/status` reports `charts_ready` (for tests that inspect rendered charts/HTML)."""
+    t0 = time.time()
+    status_url = url.rstrip("/") + "/api/status"
+    last_err = None
+    while time.time() - t0 < wait:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError("server exited early")
+        try:
+            code, body = request(status_url)
+            if code == 200:
+                j = json.loads(body)
+                if j.get("charts_state") == "error":
+                    raise RuntimeError(f"server chart render failed: {j.get('charts_error')}")
+                if j.get("charts_ready") is True:
+                    return j
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            last_err = exc
+        time.sleep(0.1)
+    raise RuntimeError(f"server charts did not become ready ({last_err})" if last_err else "server charts did not become ready")
+
+
+def start_server(argv, info_file, wait=60, wait_ready=True):
     """Start a server process; wait until `info_file` (JSON with url/token_file) appears."""
     env = dict(os.environ, MPLBACKEND="Agg", USAGE_NO_AUTO_UPDATE_CHECK="1")  # never fetch the real checkout
     proc = subprocess.Popen([sys.executable] + argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -56,6 +80,12 @@ def start_server(argv, info_file, wait=60):
                 with open(info_file, encoding="utf-8") as fh:
                     info = json.load(fh)
                 if os.path.exists(info.get("token_file", "")):
+                    if wait_ready:
+                        try:
+                            wait_server_ready(info["url"], wait=max(1.0, wait - (time.time() - t0)), proc=proc)
+                        except Exception:
+                            proc.kill()
+                            raise
                     return proc, info
             except ValueError:
                 pass
