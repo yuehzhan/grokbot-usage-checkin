@@ -6,6 +6,33 @@ MAJOR for changes that need you to do something, MINOR for new features, PATCH f
 The current version is in the `VERSION` file and shown small at the top of the page.
 The changelog is kept in English only; [CHANGELOG.zh-TW.md](CHANGELOG.zh-TW.md) is no longer updated.
 
+## [1.13.1] - 2026-12-05
+
+### Added
+- **Lunar festival mascot accessories.** Lantern, Mid-Autumn, the 12 zodiac animals, Lantern Festival, Dragon Boat Festival and Qixi, with Seasonal Auto / Off.
+
+### Fixed
+- **Launcher no longer reports a false start failure on a slow computer.** `service.py start` now waits up to 240 seconds for the viewer URL (the first chart draw can take 80–130s), reuses an already-running viewer and waits for its URL, and if the process is up but the URL is not written yet, reports that it is still starting rather than `viewer did not start within 60s`. `start.ps1` prints that note when the URL is not ready yet.
+- **Check-in From / To date fields follow the page, not the OS locale.** Replaced the native `<input type="date">` controls (`#ckfrom`,
+  `#ckto`) in `usage_checkins_ui.py` with `<input type="text">` (`YYYY-MM-DD` placeholder in every page language, including numeric privacy
+  mode) and date validation. Incomplete input is ignored while typing, invalid complete dates show an inline notice (`#ckdmsg`, translated in
+  every language table), and preset Range buttons still clear both fields.
+- **Check-in control font size matches the toolbar.** Scoped `13px` font sizing to the check-in form, filters, inputs, selects, and buttons in
+  `usage_checkins_ui.CSS` so they match the toolbar settings row without shrinking table text or headings.
+- **Sparse range-chart notice no longer overlaps the legend.** Moved the in-axes `sparse_short` notice in `usage_history.py` `draw_range` below
+  the 4-column upper-right legend (`y = 0.88`) so the notice and legend never collide in any language.
+- **Hermetic line-ending tests on Windows CI.** Pinned `core.autocrlf=false` in `tests/test_update.py` (`GIT` helper and fixture clones) so a
+  runner's global `core.autocrlf` setting cannot leak into `LineEndingTests`.
+- **Restore executable mode on Mac/Linux launchers.** Restored mode `100755` on `Install-Mac.command`, `install.sh`, and `start-dashboard.sh`
+  (reset to `100644` by GitHub's web upload in 1.13.0).
+
+### Documentation
+- **Unofficial disclaimer in both READMEs.** Added a short unofficial disclaimer near the top of `README.md` and `README.zh-TW.md` (not an
+  official SpaceXAI or Cursor product, how `/usage` reading works, manual mode `pct_source: "manual"` having zero risk, and links to xAI's
+  Subscription Terms and Acceptable Use Policy).
+- **Bot read-interval hint in both READMEs.** Added a note to the **Read interval** / 「讀取間隔」 and Bot sections of `README.md` and
+  `README.zh-TW.md` recommending 15 minutes when a bot reads the usage files so numbers are not up to an hour old (default stays 60 minutes).
+
 ## [1.13.0] - 2026-11-03
 
 ### Added

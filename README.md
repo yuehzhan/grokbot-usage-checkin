@@ -6,6 +6,8 @@ Track your Grok Bot's weekly usage quota, log what was done, and search which da
 
 *The screenshot uses made-up sample data.*
 
+> **Unofficial.** This is not an official SpaceXAI or Cursor product, and is not affiliated with either. Automatic reading works by operating the `/usage` screen of Grok Build CLI on your own computer. xAI's terms do not clearly address this use. Typing the weekly % by hand (`pct_source: "manual"`) never opens Grok Build and has none of that risk. See the [xAI Subscription Terms](https://x.ai/legal/x-subscription-terms-of-service) and [Acceptable Use Policy](https://x.ai/legal/acceptable-use-policy).
+
 ## One-click install (Windows, Mac, Linux)
 
 1. Download this project: **Code → Download ZIP** on GitHub, then unzip the whole thing (on Windows: right-click the ZIP, **Extract All**; the launchers do not work from
@@ -82,7 +84,7 @@ Grok Build is xAI's own app (Grok Bot uses it too), so it is **not** removed. Th
    python3 service.py start --open
    ```
 
-Grok Build must be installed and signed in once on that computer (see *Recommended Setup* below). More (Windows details, phone access, settings and everything else) is in the collapsed sections below. 中文說明：[README.zh-TW.md](./README.zh-TW.md)
+Grok Build must be installed and signed in once on that computer (see *Recommended Setup* below). If your bot reads the usage files (`latest.json`, `samples.csv`), set **Read interval** to 15 minutes (`"sample_interval_minutes": 15`) so the numbers are not up to an hour old (the default stays 60 minutes). More (Windows details, phone access, settings and everything else) is in the collapsed sections below. 中文說明：[README.zh-TW.md](./README.zh-TW.md)
 
 
 <details>
@@ -124,7 +126,7 @@ sudo apt install -y tmux        # needed for automatic /usage reads on Linux
 python3 service.py start        # page + hourly sampler in the background; stop with: python3 service.py stop
 ```
 
-Grok Build must be installed and signed in once on that computer (see *Recommended Setup* below).
+Grok Build must be installed and signed in once on that computer (see *Recommended Setup* below). If your bot reads the usage files (`latest.json`, `samples.csv`), set **Read interval** to 15 minutes (`"sample_interval_minutes": 15`) so the numbers are not up to an hour old (the default stays 60 minutes).
 
 > **The Windows version has not been fully tested yet.** The steps below are provided for people who want to try it;
 > manual entry of the weekly % is the reliable path there, and automatic reading is experimental.
@@ -408,7 +410,7 @@ The choice is saved like the other page menus (into `usage_config.json` when it 
 `<data_dir>/page_settings.json`; a value in the config wins). Any other configured value (e.g. 45) is listed as an
 extra option, and the 15–1440 clamp still applies. The sampler re-reads it every minute and uses it from its next cycle;
 no restart needed. With `pct_source: "manual"` nothing is read automatically, so the menu is shown disabled. Opened as a
-plain file the menu is disabled (it needs the server).
+plain file the menu is disabled (it needs the server). If a bot (for example Grok Bot) reads the usage files rather than a person watching the page, set the interval to 15 minutes so the numbers are not up to an hour old. The default stays 60 minutes.
 
 **Mascot** (menu right after **Read interval**: Auto (theme accent) / Brown / Black / Grey / Teal / Orange / Pink /
 Purple / Blue / Green / Maroon / Off (hidden), default Off (hidden, opt-in); config key `mascot`, browser key `usage.mascot`, endpoint
@@ -439,11 +441,21 @@ On a few holidays the built-in mascot wears a small accessory, drawn as original
 | Children's Day | a small pole with two carp streamers (koinobori) | May 1 – May 5 |
 | Halloween | a jack-o'-lantern hat | Oct 25 – Nov 1 |
 | Christmas | a Santa hat | Dec 20 – Dec 26 |
+| Lunar New Year (Chinese pages only) | a small red paper lantern, and that year's zodiac animal | the eve (除夕) to day 2 (初二) of the Lunar New Year, e.g. Feb 5 – Feb 7, 2027 (a Goat year) |
+| Lantern Festival 元宵 (Chinese pages only) | the same lantern, carried on a short stick (it sways) | the day before to the day after the 15th of the first lunar month, e.g. Feb 19 – Feb 21, 2027 |
+| Dragon Boat Festival 端午 (Chinese pages only) | a zongzi on its head and a small dragon boat | the day before to the day after the festival, e.g. Jun 8 – Jun 10, 2027 |
+| Qixi 七夕 (Chinese pages only) | two small stars and a magpie bridge | the day before to the day after the festival, e.g. Aug 7 – Aug 9, 2027 |
+| Mid-Autumn Festival 中秋 (Chinese pages only) | a small mooncake on its head and a small moon beside it | the day before to the day after the festival, e.g. Sep 14 – Sep 16, 2027 |
 
 The date is the dashboard's display date (the page's **Time zone**), checked when the page is built (every reading,
-any page menu change, or a restart). The sparkles twinkle and the streamers sway; both stay still with **reduce motion**,
+any page menu change, or a restart). The sparkles twinkle, the streamers sway and the carried lantern sways; they stay still with **reduce motion**,
 and blinking works as before. Never on a custom `mascot.svg`; hidden with the mascot when it is Off and in privacy
 mode (the menu is hidden then too). Choosing Off or Auto rebuilds and reloads the page.
+
+The lunar-festival accessories (Lunar New Year, Lantern Festival, Dragon Boat, Qixi and Mid-Autumn) appear only when the interface language is Traditional Chinese (繁體中文) or Simplified Chinese
+(简体中文), never in other languages or in the numeric option. The lunar date has no fixed day, so the dates come from built-in
+tables for 2026–2050 (`LUNAR_NEW_YEAR`, `LANTERN_FESTIVAL`, `DRAGON_BOAT`, `QIXI` and `MID_AUTUMN` in `usage_history.py`); outside them the accessory simply does not appear. When a window
+overlaps Valentine's Day (Lunar New Year in 2029, 2037, 2040 and 2048; Lantern Festival in 2033, 2041, 2044 and 2049) the lunar accessory wins on Chinese pages. The zodiac animal shown at Lunar New Year is that incoming year's animal, including on the eve.
 
 - PNGs (`chart_hud.py`, history and clock charts) and web pages follow the palette. `over_color`, `under_color` and
   `baseline_color` in the config still override single colours.
@@ -547,7 +559,7 @@ python3 usage_record.py serve --privacy --theme themes/muted.json
 <details>
 <summary><b>Bot Contract (<code>usage_record.py</code>, <code>grok_usage_reader.py</code>, &amp; <code>latest.json</code>)</b></summary>
 
-> **Tip for AI Agents / Bots**: Read `<data_dir>/latest.json` (or run `usage_record.py ... --format text`) instead of passing the rendered PNG to a vision model—this saves token/quota usage while giving you exact numbers and a pre-formatted summary string.
+> **Tip for AI Agents / Bots**: Read `<data_dir>/latest.json` (or run `usage_record.py ... --format text`) instead of passing the rendered PNG to a vision model—this saves token/quota usage while giving you exact numbers and a pre-formatted summary string. If a bot reads the usage files rather than a person watching the page, set the read interval to 15 minutes (`"sample_interval_minutes": 15`) so the numbers are not up to an hour old (the default stays 60 minutes).
 
 ### 1. `usage_record.py` Output (`latest.json` & One-Line `stdout` JSON)
 - **Idempotent Atomic Upsert**: Each run upserts today's cycle day (`1..7`) into `<data_dir>/week-<period_start>.csv` atomically via temporary file + `os.replace`, writes `<data_dir>/latest.json`, renders the PNG (unless `--no-render`), and auto-opens the PNG (unless `--no-open` or `"open": false`).

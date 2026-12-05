@@ -23,7 +23,7 @@ sampler.pid, history_server.json, history_server.token (mode 600), sampler.log.
 Every CSV/JSON write holds <data_dir>/.write.lock (usage_lock.py).
 """
 import argparse, base64, calendar, csv, html, json, math, os, re, signal, subprocess, sys, threading, time
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse, parse_qs
@@ -542,8 +542,104 @@ def page_seasonal(v):
     return v if v in SEASONAL_CHOICES else SEASONAL_DEFAULT
 
 
-def mascot_season(d):
-    """The seasonal accessory for a date (a date or datetime, already in the display zone), or None."""
+# Lunar-calendar festivals as Gregorian dates, 2026-2050. The lunar calendar does not follow a fixed day, so these are
+# tables (no runtime calendar library). Lunar New Year (正月初一, day 1 of the first lunar month): the accessory shows
+# from the eve (除夕, the day before) to day 2 (初二). Lantern Festival (元宵, the 15th of the first lunar month, 14 days
+# after day 1), Dragon Boat (端午, the 5th of the fifth), Qixi (七夕, the 7th of the seventh) and Mid-Autumn (中秋, the
+# 15th of the eighth) each show from the day before to the day after. Tables were cross-checked from the lunardate /
+# LunarCalendar / borax / zhdate / sxtwl tables (they agree) and an independent astronomical computation (new moons and
+# the sun's longitude, UTC+8); see the tests. A year outside a table simply has no accessory for it (the other seasons
+# are unaffected).
+LUNAR_NEW_YEAR = {2026: (2, 17), 2027: (2, 6), 2028: (1, 26), 2029: (2, 13), 2030: (2, 3), 2031: (1, 23), 2032: (2, 11),
+                  2033: (1, 31), 2034: (2, 19), 2035: (2, 8), 2036: (1, 28), 2037: (2, 15), 2038: (2, 4), 2039: (1, 24),
+                  2040: (2, 12), 2041: (2, 1), 2042: (1, 22), 2043: (2, 10), 2044: (1, 30), 2045: (2, 17), 2046: (2, 6),
+                  2047: (1, 26), 2048: (2, 14), 2049: (2, 2), 2050: (1, 23)}
+# 元宵: always Lunar New Year day 1 plus 14 days (both fall in the first lunar month)
+LANTERN_FESTIVAL = {2026: (3, 3), 2027: (2, 20), 2028: (2, 9), 2029: (2, 27), 2030: (2, 17), 2031: (2, 6), 2032: (2, 25),
+                    2033: (2, 14), 2034: (3, 5), 2035: (2, 22), 2036: (2, 11), 2037: (3, 1), 2038: (2, 18), 2039: (2, 7),
+                    2040: (2, 26), 2041: (2, 15), 2042: (2, 5), 2043: (2, 24), 2044: (2, 13), 2045: (3, 3), 2046: (2, 20),
+                    2047: (2, 9), 2048: (2, 28), 2049: (2, 16), 2050: (2, 6)}
+DRAGON_BOAT = {2026: (6, 19), 2027: (6, 9), 2028: (5, 28), 2029: (6, 16), 2030: (6, 5), 2031: (6, 24), 2032: (6, 12),
+               2033: (6, 1), 2034: (6, 20), 2035: (6, 10), 2036: (5, 30), 2037: (6, 18), 2038: (6, 7), 2039: (5, 27),
+               2040: (6, 14), 2041: (6, 3), 2042: (6, 22), 2043: (6, 11), 2044: (5, 31), 2045: (6, 19), 2046: (6, 8),
+               2047: (5, 29), 2048: (6, 15), 2049: (6, 4), 2050: (6, 23)}
+QIXI = {2026: (8, 19), 2027: (8, 8), 2028: (8, 26), 2029: (8, 16), 2030: (8, 5), 2031: (8, 24), 2032: (8, 12),
+        2033: (8, 1), 2034: (8, 20), 2035: (8, 10), 2036: (8, 28), 2037: (8, 17), 2038: (8, 7), 2039: (8, 26),
+        2040: (8, 14), 2041: (8, 3), 2042: (8, 22), 2043: (8, 11), 2044: (7, 31), 2045: (8, 19), 2046: (8, 8),
+        2047: (8, 27), 2048: (8, 16), 2049: (8, 5), 2050: (8, 23)}
+MID_AUTUMN = {2026: (9, 25), 2027: (9, 15), 2028: (10, 3), 2029: (9, 22), 2030: (9, 12), 2031: (10, 1), 2032: (9, 19),
+              2033: (9, 8), 2034: (9, 27), 2035: (9, 16), 2036: (10, 4), 2037: (9, 24), 2038: (9, 13), 2039: (10, 2),
+              2040: (9, 20), 2041: (9, 10), 2042: (9, 28), 2043: (9, 17), 2044: (10, 5), 2045: (9, 25), 2046: (9, 15),
+              2047: (10, 4), 2048: (9, 22), 2049: (9, 11), 2050: (9, 30)}
+LUNAR_LANGS = ("zh-TW", "zh-CN")  # shown on Chinese pages only (never English, ja, ko, the numeric / privacy page ...)
+LUNAR_NEW_YEAR_LANGS = LUNAR_LANGS
+LUNAR_NEW_YEAR_BEFORE, LUNAR_NEW_YEAR_AFTER = 1, 1  # days around day 1: the eve (除夕) .. day 2 (初二), three days
+# the day before .. the day after the festival, three days (Lantern Festival, Dragon Boat, Qixi, Mid-Autumn)
+LUNAR_FESTIVAL_BEFORE, LUNAR_FESTIVAL_AFTER = 1, 1
+MID_AUTUMN_BEFORE, MID_AUTUMN_AFTER = LUNAR_FESTIVAL_BEFORE, LUNAR_FESTIVAL_AFTER
+LANTERN_FESTIVAL_BEFORE, LANTERN_FESTIVAL_AFTER = LUNAR_FESTIVAL_BEFORE, LUNAR_FESTIVAL_AFTER
+DRAGON_BOAT_BEFORE, DRAGON_BOAT_AFTER = LUNAR_FESTIVAL_BEFORE, LUNAR_FESTIVAL_AFTER
+QIXI_BEFORE, QIXI_AFTER = LUNAR_FESTIVAL_BEFORE, LUNAR_FESTIVAL_AFTER
+# (accessory name, date table, days before, days after), checked before the fixed-date seasons (they win on Chinese pages)
+LUNAR_SEASONS = (("lunarnewyear", LUNAR_NEW_YEAR, LUNAR_NEW_YEAR_BEFORE, LUNAR_NEW_YEAR_AFTER),
+                 ("lanternfestival", LANTERN_FESTIVAL, LANTERN_FESTIVAL_BEFORE, LANTERN_FESTIVAL_AFTER),
+                 ("dragonboat", DRAGON_BOAT, DRAGON_BOAT_BEFORE, DRAGON_BOAT_AFTER),
+                 ("qixi", QIXI, QIXI_BEFORE, QIXI_AFTER),
+                 ("midautumn", MID_AUTUMN, MID_AUTUMN_BEFORE, MID_AUTUMN_AFTER))
+# Chinese zodiac of each Lunar New Year (the incoming year's animal, including on the eve). 2020 was a rat year.
+ZODIAC_ANIMALS = ("rat", "ox", "tiger", "rabbit", "dragon", "snake", "horse", "goat", "monkey", "rooster", "dog", "pig")
+ZODIAC_EPOCH = 2020  # a rat year
+
+
+def _lunar_window(table, year, before, after):
+    md = table.get(year)
+    if not md:
+        return None
+    d = date(year, *md)
+    return d - timedelta(days=before), d + timedelta(days=after)
+
+
+def lunar_new_year_window(year):
+    """(first, last) dates of a year's Lunar New Year accessory window, or None when the year is not in the table."""
+    return _lunar_window(LUNAR_NEW_YEAR, year, LUNAR_NEW_YEAR_BEFORE, LUNAR_NEW_YEAR_AFTER)
+
+
+def mid_autumn_window(year):
+    """(first, last) dates of a year's Mid-Autumn accessory window, or None when the year is not in the table."""
+    return _lunar_window(MID_AUTUMN, year, MID_AUTUMN_BEFORE, MID_AUTUMN_AFTER)
+
+
+def lantern_festival_window(year):
+    """(first, last) dates of a year's Lantern Festival accessory window, or None when the year is not in the table."""
+    return _lunar_window(LANTERN_FESTIVAL, year, LANTERN_FESTIVAL_BEFORE, LANTERN_FESTIVAL_AFTER)
+
+
+def dragon_boat_window(year):
+    """(first, last) dates of a year's Dragon Boat Festival accessory window, or None when the year is not in the table."""
+    return _lunar_window(DRAGON_BOAT, year, DRAGON_BOAT_BEFORE, DRAGON_BOAT_AFTER)
+
+
+def qixi_window(year):
+    """(first, last) dates of a year's Qixi accessory window, or None when the year is not in the table."""
+    return _lunar_window(QIXI, year, QIXI_BEFORE, QIXI_AFTER)
+
+
+def lunar_zodiac(year):
+    """The Chinese zodiac animal of a Lunar New Year year (2020 = rat)."""
+    return ZODIAC_ANIMALS[(year - ZODIAC_EPOCH) % 12]
+
+
+def mascot_season(d, lang=None):
+    """The seasonal accessory for a date (a date or datetime, already in the display zone), or None. The lunar
+    accessories (Lunar New Year, Lantern Festival, Dragon Boat, Qixi, Mid-Autumn) need lang 'zh-TW' / 'zh-CN'
+    (without it, or in any other language, they are never picked); when a window overlaps a fixed-date season
+    (Valentine's Day in some years) it wins on Chinese pages."""
+    if lang in LUNAR_LANGS:
+        day = d.date() if isinstance(d, datetime) else d
+        for name, table, before, after in LUNAR_SEASONS:
+            w = _lunar_window(table, d.year, before, after)
+            if w and w[0] <= day <= w[1]:
+                return name
     md = (d.month, d.day)
     for name, a, b in MASCOT_SEASONS:
         if (a <= md <= b) if a <= b else (md >= a or md <= b):
@@ -607,6 +703,18 @@ def _carp(y, body, fin, scale=1.0):
 
 HEART = "M0 3.6C-5.6 0-5.6-5.2-2.6-5.2-1.2-5.2-.3-4.3 0-3.2.3-4.3 1.2-5.2 2.6-5.2 5.6-5.2 5.6 0 0 3.6Z"
 
+# the lantern drawing (hanging-point at 33,-7.4), reused by Lunar New Year (hanging) and Lantern Festival (carried)
+_LANTERN_BODY = ('<path d="M33 -7.4V-6.2" stroke="#E8A317" stroke-width=".8" stroke-linecap="round" fill="none"/>'
+                 '<rect x="30.4" y="-6.6" width="5.2" height="1.9" rx=".7" fill="#F2B632" stroke="#A8730A" stroke-width=".4"/>'
+                 '<path d="M30.2 -3.4C26.8 -3.4 26.4 5.4 30.2 5.6H35.8C39.6 5.4 39.2 -3.4 35.8 -3.4Z" fill="#D8232A" stroke="#8E1118" stroke-width=".6" stroke-linejoin="round"/>'
+                 '<path d="M31.8 -3.2C29.8 -.4 29.8 3 31.8 5.4M34.2 -3.2C36.2 -.4 36.2 3 34.2 5.4M33 -3.3V5.5" fill="none" stroke="#F0636A" stroke-width=".55" stroke-linecap="round" opacity=".8"/>'
+                 '<rect x="30.4" y="-4.9" width="5.2" height="1.9" rx=".7" fill="#F2B632" stroke="#A8730A" stroke-width=".4"/>'
+                 '<rect x="30.8" y="5.2" width="4.4" height="1.6" rx=".7" fill="#F2B632" stroke="#A8730A" stroke-width=".4"/>'
+                 '<path d="M33 6.8V9.2" stroke="#E8A317" stroke-width=".7" stroke-linecap="round" fill="none"/>'
+                 '<path d="M33 8.8L31.6 11.8M33 8.8V12.2M33 8.8L34.4 11.8" stroke="#D8232A" stroke-width=".6" stroke-linecap="round" fill="none"/>'
+                 '<circle cx="33" cy="8.8" r=".9" fill="#F2B632"/>')
+
+
 MASCOT_ACCESSORIES = {
     # New Year: two classic gold firework bursts (thin gold / amber streaks with pale gold spark tips, one with a
     # dotted rising trail), a gold sparkler and a twinkle
@@ -636,20 +744,192 @@ MASCOT_ACCESSORIES = {
                   '<path d="M14 2.6Q19 -1.6 25.8 -1.6" fill="none" stroke="#FF6A70" stroke-width="1" stroke-linecap="round" opacity=".7"/>'
                   '<rect x="6.6" y="7" width="26.8" height="5.4" rx="2.7" fill="#FFFFFF" stroke="#C9CDD6" stroke-width=".6" transform="rotate(-5 20 9.7)"/>'
                   '<circle cx="35.4" cy="3.4" r="2.8" fill="#FFFFFF" stroke="#C9CDD6" stroke-width=".6"/>'),
+    # Lunar New Year: a small red paper lantern hanging at the upper right (red body with lighter ribs, gold caps, a gold
+    # string and a short tassel), no characters or other symbols; static art. The year's zodiac animal is drawn beside
+    # it by mascot_accessory_svg (not stored here), sitting at the lower left, outside the blob.
+    "lunarnewyear": ('<g transform="translate(1.2 -1.5) translate(33 -7.4) scale(1.2) translate(-33 7.4)">'
+                     + _LANTERN_BODY + '</g>'),
+    # Lantern Festival: the same lantern, carried at the lower left on a short stick, swaying (mwave; still with reduce motion)
+    "lanternfestival": ('<g class="mwave">'
+                        '<path d="M6.4 29.2L-1.2 21.6" stroke="#C08A55" stroke-width="1.1" stroke-linecap="round"/>'
+                        '<g transform="translate(-34.2 28.8) scale(0.95)">' + _LANTERN_BODY + '</g></g>'),
+    # Dragon Boat: a green zongzi sitting on the head, and a small red-and-gold dragon boat at the lower right; still art
+    "dragonboat": ('<g transform="translate(17 .6) rotate(-8)">'
+                   '<path d="M0 8.4L-5.4 8.4L0 0L5.4 8.4Z" fill="#3E8E3A" stroke="#2A5E28" stroke-width=".5" stroke-linejoin="round"/>'
+                   '<path d="M-2.8 7.6L0 2.2L2.8 7.6Z" fill="#5CB84A"/>'
+                   '<path d="M0 0V8.4M-2.4 4.8H2.4" fill="none" stroke="#2A5E28" stroke-width=".4" stroke-linecap="round"/>'
+                   '<path d="M-1.5 3.4Q0 1.6 1.5 3.4" fill="none" stroke="#D4A017" stroke-width=".5" stroke-linecap="round"/></g>'
+                   '<g transform="translate(31.6 30.4)">'
+                   '<path d="M0 3.2C2.2 5.4 9.6 5.6 13.6 3.4L12.8 2C9 3.4 3.2 3.2 1.2 1.8Z" fill="#C43A2A" stroke="#7A1C1C" stroke-width=".45" stroke-linejoin="round"/>'
+                   '<path d="M12.6 2.1L16 1L15.2 3.2L13 3.4Z" fill="#F2B632" stroke="#7A1C1C" stroke-width=".4" stroke-linejoin="round"/>'
+                   '<circle cx="15.3" cy="1.5" r=".35" fill="#1B1F24"/>'
+                   '<path d="M5.4 -.2V3.2" stroke="#7A4E2A" stroke-width=".5" stroke-linecap="round"/>'
+                   '<path d="M5.4 -.2L8.2 .6L5.4 1.4Z" fill="#D8232A" stroke="#8E1118" stroke-width=".3" stroke-linejoin="round"/></g>'),
+    # Qixi: two small stars (pale gold and pale silver-blue) at the upper corners, with a short dotted magpie-bridge arc;
+    # still art, no characters
+    "qixi": ('<path fill="#F7E7A1" stroke="#D9AE3A" stroke-width=".4" stroke-linejoin="round" '
+             'd="M5.6 -3.4L6.5 -1.2L8.9 -1L7.1 .6L7.7 2.9L5.6 1.6L3.5 2.9L4.1 .6L2.3 -1L4.7 -1.2Z"/>'
+             '<path fill="#DCE8F8" stroke="#7A92B0" stroke-width=".4" stroke-linejoin="round" '
+             'd="M33.8 -4L34.6 -2.1L36.7 -1.9L35.2 -.5L35.7 1.5L33.8 .4L31.9 1.5L32.4 -.5L30.9 -1.9L33 -2.1Z"/>'
+             '<g fill="#5A6570" stroke="#5A6570" stroke-width=".4" stroke-linecap="round">'
+             '<path d="M12.2 .8Q20 -1.2 28.2 0" fill="none" stroke-dasharray=".7 1.1"/>'
+             '<ellipse cx="14.2" cy=".2" rx="1.05" ry=".5" stroke="none"/>'
+             '<path d="M13.3 0L12.4 -.8M15.1 0L16 -.8" fill="none"/>'
+             '<ellipse cx="20" cy="-1.1" rx="1.05" ry=".5" stroke="none"/>'
+             '<path d="M19.1 -1.3L18.2 -2.1M20.9 -1.3L21.8 -2.1" fill="none"/>'
+             '<ellipse cx="25.6" cy="-.4" rx="1.05" ry=".5" stroke="none"/>'
+             '<path d="M24.7 -.6L23.8 -1.4M26.5 -.6L27.4 -1.4" fill="none"/></g>'),
+    # Mid-Autumn: a small mooncake (golden-brown, stamped top) sitting on the head, with a small pale-gold full moon behind
+    # it at the upper right; still art, no characters
+    "midautumn": ('<circle cx="31.6" cy="-.4" r="4.6" fill="#FFE08A" stroke="#D9AE3A" stroke-width=".6"/>'
+                  '<circle cx="29.9" cy="-2" r=".95" fill="#F0C75A"/><circle cx="33.4" cy="1.5" r="1.2" fill="#F0C75A"/>'
+                  '<circle cx="30.6" cy="2.2" r=".6" fill="#F0C75A"/>'
+                  '<g transform="rotate(-5 17 6.4)">'
+                  '<path d="M10.6 5.8V8.4C10.6 11 23.4 11 23.4 8.4V5.8Z" fill="#B06A2B" stroke="#7A4418" stroke-width=".5" stroke-linejoin="round"/>'
+                  '<ellipse cx="17" cy="5.8" rx="6.4" ry="3" fill="#D99A45" stroke="#7A4418" stroke-width=".5"/>'
+                  '<ellipse cx="17" cy="5.8" rx="4.2" ry="1.8" fill="#E8B766" stroke="#B06A2B" stroke-width=".35"/>'
+                  '<path d="M15.2 5.8H18.8M17 4.9V6.7" stroke="#7A4418" stroke-width=".45" stroke-linecap="round" fill="none"/></g>'),
 }
 
 
-def mascot_accessory_svg(name):
-    """The overlay svg for one accessory (same viewBox as MASCOT_SVG, decorative only)."""
+def _zodiac_g(name, inner):
+    """A small zodiac animal sitting at the lower left, mostly outside the blob (does not cover the face)."""
+    return f'<g data-z="{name}" transform="translate(-3.4 28.4) scale(1.05)">{inner}</g>'
+
+
+# simple still silhouettes, ~10x10, facing right; no characters. Colours avoid the amber warning family.
+ZODIAC_ART = {
+    "rat": _zodiac_g("rat",
+        '<g fill="#7A808A" stroke="#4A5058" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="4.8" cy="6.4" rx="3.1" ry="2.3"/>'
+        '<circle cx="7.3" cy="4.7" r="2"/>'
+        '<circle cx="6.5" cy="3.2" r="1.05" fill="#9AA0A8"/>'
+        '<circle cx="8.2" cy="3.15" r="1.05" fill="#9AA0A8"/>'
+        '<circle cx="6.5" cy="3.2" r=".4" fill="#E8A0B0" stroke="none"/>'
+        '<circle cx="8.2" cy="3.15" r=".4" fill="#E8A0B0" stroke="none"/>'
+        '<ellipse cx="9.3" cy="4.9" rx="1.05" ry=".5"/>'
+        '<circle cx="8" cy="4.4" r=".32" fill="#1B1F24" stroke="none"/>'
+        '<path d="M2.2 7.2Q-1.4 5.2 .4 2.6" fill="none" stroke="#4A5058" stroke-width=".7" stroke-linecap="round"/></g>'),
+    "ox": _zodiac_g("ox",
+        '<g fill="#7A4E2A" stroke="#4A2E16" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="4.8" cy="7" rx="3.5" ry="2.4"/>'
+        '<path d="M3 5.2C3.2 3.4 5 2.6 6.8 3.2C8.2 3.6 8.8 4.8 8.6 6L7 6.4H3.6Z"/>'
+        '<path d="M3.8 3.6Q1.2 2.4 1.6 4.2M7.4 3.4Q10.2 2.2 10.4 4.2" fill="none" stroke="#4A2E16" stroke-width=".85" stroke-linecap="round"/>'
+        '<circle cx="7.4" cy="4.4" r=".32" fill="#1B1F24" stroke="none"/>'
+        '<ellipse cx="8.8" cy="5.4" rx="1.05" ry=".5"/></g>'),
+    "tiger": _zodiac_g("tiger",
+        '<g fill="#E07020" stroke="#8A3A10" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="5" cy="6.5" rx="3.3" ry="2.4"/>'
+        '<circle cx="7.4" cy="4.4" r="2.15"/>'
+        '<path d="M6.2 2.6L5.6 1.1M8.4 2.5L9.1 1" fill="none" stroke="#8A3A10" stroke-width=".7" stroke-linecap="round"/>'
+        '<path d="M3.6 5.4L3.6 7.6M5.2 5.2L5.2 7.8M6.6 5.6L6.8 7.2" fill="none" stroke="#3A1C06" stroke-width=".55" stroke-linecap="round"/>'
+        '<circle cx="8.1" cy="4" r=".32" fill="#1B1F24" stroke="none"/>'
+        '<ellipse cx="9.3" cy="4.6" rx=".85" ry=".4"/>'
+        '<path d="M1.8 7Q-1 6.2 .6 3.8" fill="none" stroke="#E07020" stroke-width=".7" stroke-linecap="round"/></g>'),
+    "rabbit": _zodiac_g("rabbit",
+        '<g fill="#F4F0E8" stroke="#B8B0A4" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="5" cy="7" rx="2.9" ry="2.2"/>'
+        '<circle cx="7.2" cy="5.2" r="1.9"/>'
+        '<ellipse cx="6.3" cy="2.2" rx=".7" ry="2.3" transform="rotate(-18 6.3 2.2)" fill="#F4F0E8"/>'
+        '<ellipse cx="7.8" cy="2" rx=".7" ry="2.4" transform="rotate(10 7.8 2)" fill="#F4F0E8"/>'
+        '<ellipse cx="6.3" cy="2.2" rx=".3" ry="1.3" transform="rotate(-18 6.3 2.2)" fill="#E8A0B0" stroke="none"/>'
+        '<ellipse cx="7.8" cy="2" rx=".3" ry="1.35" transform="rotate(10 7.8 2)" fill="#E8A0B0" stroke="none"/>'
+        '<circle cx="7.8" cy="4.9" r=".3" fill="#1B1F24" stroke="none"/>'
+        '<ellipse cx="8.8" cy="5.5" rx=".7" ry=".35"/>'
+        '<circle cx="2.4" cy="8.4" r=".7"/></g>'),
+    "dragon": _zodiac_g("dragon",
+        '<g fill="#C43A2A" stroke="#7A1C1C" stroke-width=".4" stroke-linejoin="round">'
+        '<path d="M1.2 7.6Q2.4 3.6 5.2 5.2Q7.4 6.6 7.2 3.8"/>'
+        '<path d="M6.4 3.2L8.8 1.6L10.2 3.2L8.4 4.6L6.6 4.2Z"/>'
+        '<path d="M7.4 1.8L6.6 .2M8.6 1.6L9.2 .1" fill="none" stroke="#F2B632" stroke-width=".7" stroke-linecap="round"/>'
+        '<circle cx="9.1" cy="2.5" r=".32" fill="#F2B632" stroke="none"/>'
+        '<path d="M1.2 7.6Q-.4 8.8 1.6 9.4" fill="none" stroke="#C43A2A" stroke-width=".7" stroke-linecap="round"/></g>'),
+    "snake": _zodiac_g("snake",
+        '<g fill="none" stroke="#3A8F4A" stroke-width="1.35" stroke-linecap="round">'
+        '<path d="M1.2 8.2Q2.6 5.2 4.4 6.6Q6.2 8 6.6 5.2Q7 2.6 8.8 3.6"/>'
+        '</g>'
+        '<g fill="#3A8F4A" stroke="#2A5E28" stroke-width=".35">'
+        '<ellipse cx="9.1" cy="3.5" rx="1.15" ry=".85"/>'
+        '<circle cx="9.5" cy="3.3" r=".28" fill="#1B1F24" stroke="none"/>'
+        '<path d="M10.2 3.5L11.3 3.2" fill="none" stroke="#2A5E28" stroke-width=".4" stroke-linecap="round"/></g>'),
+    "horse": _zodiac_g("horse",
+        '<g fill="#8B4A2A" stroke="#5A2E18" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="4.4" cy="6.6" rx="3.4" ry="2.15"/>'
+        '<path d="M7 5.8Q8.2 3.6 10 3.2L10.6 4.6Q8.8 5 8 6.4Z"/>'
+        '<path d="M7.6 3.8Q6.4 1.6 5.4 3.2" fill="#5A2E18" stroke="#5A2E18" stroke-width=".3"/>'
+        '<path d="M2.2 6.2Q.4 4.8 1.6 4" fill="none" stroke="#5A2E18" stroke-width=".7" stroke-linecap="round"/>'
+        '<path d="M2.6 8.6L2.4 10.4M6.6 8.5L7.2 10.4" fill="none" stroke="#5A2E18" stroke-width=".7" stroke-linecap="round"/>'
+        '<circle cx="9.7" cy="3.5" r=".28" fill="#1B1F24" stroke="none"/></g>'),
+    "goat": _zodiac_g("goat",
+        '<g fill="#E8D5A3" stroke="#A89058" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="5" cy="6.8" rx="3.1" ry="2.3"/>'
+        '<circle cx="7.4" cy="4.8" r="1.85"/>'
+        '<path d="M6.4 3.6Q5.2 1.2 3.8 2.2M8.2 3.5Q9.2 1.1 10.4 2.2" fill="none" stroke="#A89058" stroke-width=".7" stroke-linecap="round"/>'
+        '<path d="M8.8 5.8L8.8 7.2" fill="none" stroke="#A89058" stroke-width=".5" stroke-linecap="round"/>'
+        '<circle cx="8.1" cy="4.5" r=".28" fill="#1B1F24" stroke="none"/>'
+        '<ellipse cx="8.9" cy="5.2" rx=".7" ry=".35"/></g>'),
+    "monkey": _zodiac_g("monkey",
+        '<g fill="#C4844A" stroke="#7A4E2A" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="5" cy="6.6" rx="2.9" ry="2.2"/>'
+        '<circle cx="7.3" cy="4.6" r="2.05"/>'
+        '<circle cx="5.9" cy="3.5" r="1.15" fill="#E8C090"/>'
+        '<circle cx="8.6" cy="3.4" r="1.15" fill="#E8C090"/>'
+        '<ellipse cx="7.4" cy="5.2" rx="1.15" ry=".9" fill="#E8C090"/>'
+        '<circle cx="8" cy="4.5" r=".3" fill="#1B1F24" stroke="none"/>'
+        '<path d="M2 7.2Q-1.6 5.8 .8 3.2" fill="none" stroke="#C4844A" stroke-width=".7" stroke-linecap="round"/></g>'),
+    "rooster": _zodiac_g("rooster",
+        '<g fill="#D8232A" stroke="#8E1118" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="5.2" cy="6.4" rx="2.6" ry="2.15"/>'
+        '<circle cx="7.4" cy="5" r="1.55"/>'
+        '<path d="M6.6 3.5L6.2 1.8L7.4 2.8L8.4 1.6L8.2 3.4" fill="#D8232A"/>'
+        '<path d="M8.8 5L10.4 5.5L8.8 5.9Z" fill="#F2B632" stroke="#A8730A"/>'
+        '<path d="M2.2 6.2Q.2 4.2 1.6 2.8Q3.4 5 2.8 6.6" fill="#F2B632" stroke="#A8730A"/>'
+        '<path d="M4.2 8.4L3.8 10.2M6.2 8.5L6.4 10.2" fill="none" stroke="#8E1118" stroke-width=".5" stroke-linecap="round"/>'
+        '<circle cx="7.9" cy="4.7" r=".28" fill="#1B1F24" stroke="none"/></g>'),
+    "dog": _zodiac_g("dog",
+        '<g fill="#C8963C" stroke="#7A5A18" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="5" cy="6.6" rx="3.1" ry="2.25"/>'
+        '<circle cx="7.5" cy="4.8" r="1.95"/>'
+        '<path d="M6.2 3.4L4.8 1.5L5.6 3.8Z"/>'
+        '<path d="M8.6 3.3L10.2 1.6L9.2 3.8Z"/>'
+        '<circle cx="8.2" cy="4.5" r=".3" fill="#1B1F24" stroke="none"/>'
+        '<ellipse cx="9.1" cy="5.2" rx=".75" ry=".4"/>'
+        '<path d="M2 7.2Q-.8 5.4 1.4 3.6" fill="none" stroke="#C8963C" stroke-width=".7" stroke-linecap="round"/></g>'),
+    "pig": _zodiac_g("pig",
+        '<g fill="#F2A0B0" stroke="#C06A7A" stroke-width=".4" stroke-linejoin="round">'
+        '<ellipse cx="5.2" cy="6.4" rx="3.3" ry="2.4"/>'
+        '<circle cx="7.8" cy="5" r="2"/>'
+        '<ellipse cx="6.8" cy="3.5" rx=".85" ry=".7"/>'
+        '<ellipse cx="8.6" cy="3.4" rx=".85" ry=".7"/>'
+        '<ellipse cx="9.6" cy="5.4" rx="1.15" ry=".85" fill="#E8889A"/>'
+        '<circle cx="9.25" cy="5.2" r=".22" fill="#C06A7A" stroke="none"/>'
+        '<circle cx="10" cy="5.2" r=".22" fill="#C06A7A" stroke="none"/>'
+        '<circle cx="8.3" cy="4.6" r=".28" fill="#1B1F24" stroke="none"/>'
+        '<path d="M2.2 7.4Q.2 8.6 1.8 9.2" fill="none" stroke="#C06A7A" stroke-width=".6" stroke-linecap="round"/></g>'),
+}
+
+
+def lunar_zodiac_svg(when):
+    """The small zodiac animal for the Lunar New Year of `when` (a date, datetime, or year)."""
+    year = when if isinstance(when, int) else when.year
+    return ZODIAC_ART[lunar_zodiac(year)]
+
+
+def mascot_accessory_svg(name, when=None):
+    """The overlay svg for one accessory (same viewBox as MASCOT_SVG, decorative only). For Lunar New Year, `when`
+    (a date or datetime) adds that year's zodiac animal next to the hanging lantern; without it the lantern is alone."""
+    art = MASCOT_ACCESSORIES[name]
+    if name == "lunarnewyear" and when is not None:
+        art = art + lunar_zodiac_svg(when)
     return (f'<svg class="macc" data-s="{name}" viewBox="0 0 40 40" aria-hidden="true" focusable="false">'
-            f'{MASCOT_ACCESSORIES[name]}</svg>')
+            f'{art}</svg>')
 
 
 def mascot_accessory(ctx):
     """The seasonal accessory's name for the page being built, or None (setting off, privacy, or no season today)."""
     if ctx.privacy or getattr(ctx, "seasonal_setting", SEASONAL_DEFAULT) == "off":
         return None
-    return mascot_season(ctx.now())
+    return mascot_season(ctx.now(), getattr(ctx, "lang", None))
 
 
 def mascot_css():
@@ -698,7 +978,7 @@ def mascot_html(ctx, lk):
     # the seasonal accessory: a second svg laid over the built-in blob in the same 40x40 box (hidden with it when
     # Custom is picked, since every svg in the button is; the button itself is hidden when the mascot is off)
     acc = mascot_accessory(ctx)
-    svg = MASCOT_SVG + (mascot_accessory_svg(acc) if acc else "")
+    svg = MASCOT_SVG + (mascot_accessory_svg(acc, ctx.now()) if acc else "")
     ds = f' data-s="{acc}"' if acc else ""
     return (f'<button type="button" class="mascot" id="mascot" data-c="{v}"{ds} aria-label="{html.escape(S["aria"])}" '
             f'title="{html.escape(S["aria"])}"{" hidden" if v == "off" else ""}>{svg}{img}</button>')
@@ -1144,7 +1424,7 @@ def draw_range(ctx, S, path, now, zl):
     if not S["weeks"]:
         ax.text(0.5, 0.5, L["empty"], transform=ax.transAxes, color=NOTE, fontsize=16, ha="center", fontweight="bold")
     elif S["sparse"]:
-        ax.text(0.01, 0.95, L["sparse_short"].format(n=S["n"], m=S["minw"]), transform=ax.transAxes, color=NOTE, fontsize=10, va="top", fontweight="bold")
+        ax.text(0.01, 0.88, L["sparse_short"].format(n=S["n"], m=S["minw"]), transform=ax.transAxes, color=NOTE, fontsize=10, va="top", fontweight="bold")
     ax.legend(handles=[Patch(facecolor=OVER, alpha=0.6, edgecolor=OVER, hatch=HATCH, label=(up + " " + L["leg_over"]) if L["leg_over"] != up else up),
                        Patch(facecolor=UNDER, alpha=0.6, edgecolor=UNDER, label=(dn + " " + L["leg_under"]) if L["leg_under"] != dn else dn),
                        Line2D([0], [0], color=BASE, ls="--", lw=1.8, label=L["leg_pace"].format(p=ctx.pace)),

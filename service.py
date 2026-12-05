@@ -31,6 +31,7 @@ sys.path.insert(0, str(HERE))
 import proc_util  # noqa: E402
 
 MAX_RESTARTS_PER_HOUR = 5
+START_WAIT = 240  # first chart draw can take 80-130s on a slow machine
 LOG_MAX_BYTES = 1_000_000
 
 
@@ -312,16 +313,26 @@ def _wait_url(cfg, data_dir, st, wait):
     return st
 
 
-def start(cfg, data_dir, with_sampler=True, open_browser=False, wait=60):
+def _still_starting_note(data_dir, already=False):
+    prefix = "already running; " if already else ""
+    return (prefix + "viewer is probably still starting "
+            "(drawing charts can take a few minutes). See "
+            f"{data_dir / 'server.log'}")
+
+
+def start(cfg, data_dir, with_sampler=True, open_browser=False, wait=START_WAIT):
     st = status(cfg, data_dir)
     if st["running"]:
-        # Still open the page: the shortcut / start.ps1 should always show it,
-        # even when the logon task (or an earlier start) already launched it.
-        if open_browser:
-            st = _wait_url(cfg, data_dir, st, 15)  # the logon task may have started it a moment ago
-            if st["url"]:
-                st.update(open_page(st["url"]))
-        return dict(st, ok=True, note="already running")
+        # Reuse the running supervisor. The URL may not be written yet:
+        # serve() draws the charts before it binds the port.
+        if not st["url"]:
+            st = _wait_url(cfg, data_dir, st, wait)
+        if st["url"] and open_browser:
+            st.update(open_page(st["url"]))
+        out = dict(st, ok=True, note="already running")
+        if not out["url"]:
+            out["note"] = _still_starting_note(data_dir, already=True)
+        return out
     cleanup(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     # pythonw.exe (no console) is fine for the supervisor itself; workers use python.exe, hidden
@@ -335,8 +346,12 @@ def start(cfg, data_dir, with_sampler=True, open_browser=False, wait=60):
     if st["url"] and open_browser:
         st.update(open_page(st["url"]))
     if not st["url"]:
-        st["ok"] = False
-        st["error"] = f"viewer did not start within {wait}s; see {data_dir / 'server.log'}"
+        if st.get("running") or st.get("server_pid"):
+            st["ok"] = True
+            st["note"] = _still_starting_note(data_dir)
+        else:
+            st["ok"] = False
+            st["error"] = f"viewer did not start within {wait}s; see {data_dir / 'server.log'}"
     return st
 
 

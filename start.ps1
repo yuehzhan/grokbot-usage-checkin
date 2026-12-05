@@ -30,8 +30,14 @@ if ($code -eq 0 -and $r -and $r.ok) {
     $url = $r.url
     Write-Host ''
     Write-Host 'Grok Usage Dashboard is running. Open this address in your browser:' -ForegroundColor Green
-    Write-Host "    $url" -ForegroundColor Green
-    Write-Host '(The number after the colon changes every time it starts; do not bookmark it.)'
+    if ($url) {
+        Write-Host "    $url" -ForegroundColor Green
+        Write-Host '(The number after the colon changes every time it starts; do not bookmark it.)'
+    } else {
+        Write-Host 'The page may still be starting; drawing charts can take a few minutes.' -ForegroundColor Yellow
+        if ($r.note) { Write-Host $r.note }
+        Write-Host 'Logs: usage-data\service.log, usage-data\server.log, usage-data\sampler.log'
+    }
     Write-Host 'Stop with:  powershell -ExecutionPolicy Bypass -File .\stop.ps1'
     if (-not $NoBrowser -and $url) {
         # service.py already tried to open it; if that failed, try once more from here.

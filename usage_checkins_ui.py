@@ -8,14 +8,19 @@ X-Usage-Token header read from <meta name="usage-token">.
 
 import html
 import json
+import re
 from datetime import datetime, timedelta
 
 import usage_checkins
 
+DATE_PLACEHOLDER = "YYYY-MM-DD"
+_PARTIAL_DATE_RE = re.compile(r"^(?:\d{1,4}|\d{4}-\d{0,2}|\d{4}-\d{2}-\d?)$")
+_FULL_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+
 # Strings the tab needs; callers pass their own language table with these keys.
 KEYS = ("name", "note", "category", "all", "none_ck", "range", "start_btn", "end_btn", "point_btn", "end_title",
         "session", "done", "interrupted", "running", "open", "point", "status", "duration", "usage_d", "unavailable",
-        "reason", "save", "cancel", "no_open", "search", "from", "to", "matches", "total", "total_time",
+        "reason", "save", "cancel", "no_open", "search", "from", "to", "bad_date", "matches", "total", "total_time",
         "count", "interrupted_n", "open_n", "overlap", "per_cat", "per_name", "by_day", "day_sub", "max_cats",
         "loading", "conn_err", "time", "hint", "need_name", "pick_cat", "pt")
 
@@ -26,8 +31,8 @@ EN = {
     "open": "Open (not ended)", "point": "Check-in", "status": "Status", "duration": "Duration",
     "usage_d": "Usage Δ", "unavailable": "unavailable", "reason": "Note / reason (optional)", "save": "Save",
     "cancel": "Cancel", "no_open": "No open session", "search": "Search name, note, category…", "from": "From",
-    "to": "To", "matches": "{n} match(es)", "total": "Total", "total_time": "Total time", "count": "Sessions",
-    "interrupted_n": "Interrupted", "open_n": "Open",
+    "to": "To", "bad_date": "Invalid date (YYYY-MM-DD)", "matches": "{n} match(es)", "total": "Total",
+    "total_time": "Total time", "count": "Sessions", "interrupted_n": "Interrupted", "open_n": "Open",
     "overlap": "A session with several categories counts fully under each one, so category totals can overlap; "
                "the Total row counts each session once.",
     "per_cat": "Per category", "per_name": "Per name", "by_day": "By day",
@@ -41,7 +46,8 @@ ZH_TW = {
     "session": "工作段", "done": "完成", "interrupted": "中斷", "running": "進行中", "open": "未結束",
     "point": "單次打卡", "status": "狀態", "duration": "時長", "usage_d": "用量變化", "unavailable": "無資料",
     "reason": "備註／原因（選填）", "save": "儲存", "cancel": "取消", "no_open": "沒有未結束的工作段",
-    "search": "搜尋名字、備註、類別…", "from": "從", "to": "到", "matches": "{n} 筆符合", "total": "合計",
+    "search": "搜尋名字、備註、類別…", "from": "從", "to": "到", "bad_date": "日期無效（YYYY-MM-DD）",
+    "matches": "{n} 筆符合", "total": "合計",
     "total_time": "總時間", "count": "段數", "interrupted_n": "中斷", "open_n": "未結束",
     "overlap": "一段工作若選了多個類別，會完整計入每個類別，所以各類別時間加總可能重疊；「合計」列每段只算一次。",
     "per_cat": "各類別統計", "per_name": "各名字統計", "by_day": "依日期",
@@ -54,7 +60,8 @@ NUMERIC = dict(EN, **{
     "end_btn": "■", "point_btn": "✓", "end_title": "■", "session": "", "done": "✓", "interrupted": "⨯",
     "running": "…", "open": "?", "point": "·", "status": "", "duration": "⏱", "usage_d": "Δ", "unavailable": "∅",
     "reason": "", "save": "✓", "cancel": "⨯", "no_open": "∅", "search": "…", "from": "≥", "to": "≤",
-    "matches": "{n}", "total": "∑", "total_time": "⏱", "count": "#", "interrupted_n": "⨯", "open_n": "?",
+    "bad_date": "⨯ YYYY-MM-DD", "matches": "{n}", "total": "∑", "total_time": "⏱", "count": "#",
+    "interrupted_n": "⨯", "open_n": "?",
     "overlap": "", "per_cat": "", "per_name": "", "by_day": "", "day_sub": "{n} · {t} · Δ {u}", "max_cats": "≤ {n}",
     "loading": "…", "conn_err": "⨯", "time": "", "need_name": "?", "pick_cat": "1–{n}",
 })
@@ -67,7 +74,8 @@ ES = {
     "running": "En curso", "open": "Abierta (sin terminar)", "point": "Registro", "status": "Estado",
     "duration": "Duración", "usage_d": "Uso Δ", "unavailable": "no disponible", "reason": "Nota / motivo (opcional)",
     "save": "Guardar", "cancel": "Cancelar", "no_open": "No hay sesión abierta",
-    "search": "Buscar nombre, nota, categoría…", "from": "Desde", "to": "Hasta", "matches": "{n} resultado(s)",
+    "search": "Buscar nombre, nota, categoría…", "from": "Desde", "to": "Hasta",
+    "bad_date": "Fecha no válida (YYYY-MM-DD)", "matches": "{n} resultado(s)",
     "total": "Total", "total_time": "Tiempo total", "count": "Sesiones", "interrupted_n": "Interrumpidas",
     "open_n": "Abiertas",
     "overlap": "Una sesión con varias categorías cuenta completa en cada una, así que los totales por categoría "
@@ -84,7 +92,8 @@ PT = {
     "running": "Em andamento", "open": "Aberta (não encerrada)", "point": "Registro", "status": "Status",
     "duration": "Duração", "usage_d": "Uso Δ", "unavailable": "indisponível", "reason": "Nota / motivo (opcional)",
     "save": "Salvar", "cancel": "Cancelar", "no_open": "Nenhuma sessão aberta",
-    "search": "Buscar nome, nota, categoria…", "from": "De", "to": "Até", "matches": "{n} resultado(s)",
+    "search": "Buscar nome, nota, categoria…", "from": "De", "to": "Até",
+    "bad_date": "Data inválida (YYYY-MM-DD)", "matches": "{n} resultado(s)",
     "total": "Total", "total_time": "Tempo total", "count": "Sessões", "interrupted_n": "Interrompidas",
     "open_n": "Abertas",
     "overlap": "Uma sessão com várias categorias conta inteira em cada uma, então os totais por categoria "
@@ -101,7 +110,8 @@ FR = {
     "running": "En cours", "open": "Ouverte (non terminée)", "point": "Pointage", "status": "État",
     "duration": "Durée", "usage_d": "Utilisation Δ", "unavailable": "indisponible",
     "reason": "Note / motif (facultatif)", "save": "Enregistrer", "cancel": "Annuler", "no_open": "Aucune session ouverte",
-    "search": "Rechercher nom, note, catégorie…", "from": "Du", "to": "Au", "matches": "{n} résultat(s)",
+    "search": "Rechercher nom, note, catégorie…", "from": "Du", "to": "Au",
+    "bad_date": "Date invalide (YYYY-MM-DD)", "matches": "{n} résultat(s)",
     "total": "Total", "total_time": "Durée totale", "count": "Sessions", "interrupted_n": "Interrompues",
     "open_n": "Ouvertes",
     "overlap": "Une session à plusieurs catégories compte entièrement dans chacune, donc les totaux par catégorie "
@@ -118,7 +128,8 @@ DE = {
     "running": "Läuft", "open": "Offen (nicht beendet)", "point": "Check-in", "status": "Status",
     "duration": "Dauer", "usage_d": "Nutzung Δ", "unavailable": "nicht verfügbar", "reason": "Notiz / Grund (optional)",
     "save": "Speichern", "cancel": "Abbrechen", "no_open": "Keine offene Sitzung",
-    "search": "Name, Notiz, Kategorie suchen…", "from": "Von", "to": "Bis", "matches": "{n} Treffer",
+    "search": "Name, Notiz, Kategorie suchen…", "from": "Von", "to": "Bis",
+    "bad_date": "Ungültiges Datum (YYYY-MM-DD)", "matches": "{n} Treffer",
     "total": "Gesamt", "total_time": "Gesamtzeit", "count": "Sitzungen", "interrupted_n": "Unterbrochen",
     "open_n": "Offen",
     "overlap": "Eine Sitzung mit mehreren Kategorien zählt in jeder Kategorie voll, daher können sich die "
@@ -135,7 +146,8 @@ ID = {
     "running": "Berjalan", "open": "Terbuka (belum selesai)", "point": "Check-in", "status": "Status",
     "duration": "Durasi", "usage_d": "Pemakaian Δ", "unavailable": "tidak tersedia",
     "reason": "Catatan / alasan (opsional)", "save": "Simpan", "cancel": "Batal", "no_open": "Tidak ada sesi terbuka",
-    "search": "Cari nama, catatan, kategori…", "from": "Dari", "to": "Sampai", "matches": "{n} cocok",
+    "search": "Cari nama, catatan, kategori…", "from": "Dari", "to": "Sampai",
+    "bad_date": "Tanggal tidak valid (YYYY-MM-DD)", "matches": "{n} cocok",
     "total": "Total", "total_time": "Total waktu", "count": "Sesi", "interrupted_n": "Terputus", "open_n": "Terbuka",
     "overlap": "Sesi dengan beberapa kategori dihitung penuh di tiap kategori, jadi total per kategori bisa "
                "tumpang tindih; baris Total menghitung tiap sesi satu kali.",
@@ -156,6 +168,47 @@ def for_lang(lang):
         return ZH_TW
     tbl = LANGS.get(lang)
     return EN if tbl is None or tbl is EN else dict(EN, **tbl)
+
+
+def parse_date(val):
+    """Validate a check-in filter date string (YYYY-MM-DD).
+    Returns (yyyy_mm_dd_or_None, is_invalid):
+    - empty or whitespace -> (None, False)
+    - incomplete YYYY-MM-DD prefix while typing -> (None, False)
+    - complete valid calendar date YYYY-MM-DD -> (val, False)
+    - invalid format or impossible calendar date -> (None, True)
+    """
+    s = str(val or "").strip()
+    if not s:
+        return None, False
+    m = _FULL_DATE_RE.match(s)
+    if not m:
+        if len(s) < 10 and _PARTIAL_DATE_RE.match(s):
+            return None, False
+        return None, True
+    y, mo, da = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if y < 1000 or mo < 1 or mo > 12 or da < 1:
+        return None, True
+    dim = (0, 31, 29 if (y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)) else 28,
+           31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[mo]
+    if da > dim:
+        return None, True
+    return s, False
+
+
+def parse_date_range(from_val, to_val):
+    """Parse From/To filter inputs into (d1, d2, bad)."""
+    d1, bad1 = parse_date(from_val)
+    d2, bad2 = parse_date(to_val)
+    return d1, d2, bool(bad1 or bad2 or (d1 and d2 and d1 > d2))
+
+
+def filter_days(days, from_val="", to_val=""):
+    """Filter YYYY-MM-DD session days using inclusive validated bounds."""
+    d1, d2, _ = parse_date_range(from_val, to_val)
+    if not d1 and not d2:
+        return list(days)
+    return [d for d in days if (not d1 or d >= d1) and (not d2 or d <= d2)]
 
 
 def page_data(sessions, alias, colors, cat_label, cat_ids, max_categories, tz, cuts, cut_labels, strings,
@@ -199,7 +252,7 @@ def pane_html(L, hint_html=""):
 <p><input id='ckreason' maxlength='200' placeholder='{e("reason")}'></p><p><button class='ckb' id='ckok' value='ok'>{e("save")}</button> <button class='ckb' value='cancel'>{e("cancel")}</button></p></form></dialog>
 <div class='sub' id='ckhint'>{hint_html}</div>
 <div class='ckfilter'><input id='cksearch' type='search' placeholder='{e("search")}'> {e("name")} <select id='ckf'><option value=''>{e("all")}</option></select>
-{e("from")} <input id='ckfrom' type='date'> {e("to")} <input id='ckto' type='date'> {e("range")} <span id='ckr'></span></div>
+{e("from")} <input id='ckfrom' class='ckdate' type='text' inputmode='numeric' maxlength='10' pattern='\\d{{4}}-\\d{{2}}-\\d{{2}}' placeholder='{DATE_PLACEHOLDER}'> {e("to")} <input id='ckto' class='ckdate' type='text' inputmode='numeric' maxlength='10' pattern='\\d{{4}}-\\d{{2}}-\\d{{2}}' placeholder='{DATE_PLACEHOLDER}'> {e("range")} <span id='ckr'></span> <span id='ckdmsg'></span></div>
 <div class='ckfilter'>{e("category")} <span class='chips' id='ckfc'></span> <b id='ckcount'></b></div>
 <div class='tables'><table id='ckdays'><caption>{e("by_day")}</caption></table>
 <div><table id='ckcats'><caption>{e("per_cat")}</caption></table><div class='sub'>{e("overlap")}</div>
@@ -211,7 +264,8 @@ CSS = """.chips{display:inline-flex;gap:4px;flex-wrap:wrap}.chips label{border:1
 .ckb{background:transparent;border:1px solid var(--bd,#2a3a4a);color:inherit;font:inherit;font-weight:700;padding:5px 12px;border-radius:7px;cursor:pointer}
 .ckb:disabled{opacity:.5;cursor:default} #ckdlg{background:var(--card,#0d1117);color:inherit;border:1px solid var(--bd,#2a3a4a);border-radius:10px}
 tr.day td{font-weight:700;border-top:2px solid var(--bd,#2a3a4a)} .st-interrupted,.st-open{color:var(--notice);font-weight:700}
-.st-running{color:var(--under)} .ckfilter{margin:6px 0} #ckmsg{color:var(--notice);font-weight:700}"""
+.st-running{color:var(--under)} .ckfilter{margin:6px 0} .ckdate{width:9.5em} #ckmsg,#ckdmsg{color:var(--notice);font-weight:700}
+.ckform,.ckfilter,#p-checkin input,#p-checkin select,#p-checkin .ckb,#ckr button{font-size:13px}"""
 
 
 JS = r"""(function(){var D=JSON.parse(document.getElementById('ckdata').textContent),R=D.rows,T=D.L,K=Object.keys(D.cut),cur=K[0];
@@ -221,6 +275,11 @@ function el(t,x,c){var e=document.createElement(t);if(x!=null)e.textContent=x;if
 function f(t,o){return String(t).replace(/\{(\w+)\}/g,function(_,k){return o[k]!=null?o[k]:'';});}
 function dur(m){if(m==null)return '—';m=Math.round(m);return m>=60?Math.floor(m/60)+'h'+String(m%60).padStart(2,'0')+'m':m+'m';}
 function pts(v){if(v==null)return T.unavailable;var r=Math.round(v*10)/10;return (r>0?'▲ +'+r:(r<0?'▼ '+r:'±0'))+(T.pt||'%');}
+function pdate(v){v=String(v||'').trim();if(!v)return {d:'',bad:false};
+ if(/^(?:\d{1,4}|\d{4}-\d{0,2}|\d{4}-\d{2}-\d?)$/.test(v))return {d:'',bad:false};
+ var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v);if(!m)return {d:'',bad:true};
+ var y=+m[1],mo=+m[2],da=+m[3],dim=[0,31,(y%4===0&&(y%100!==0||y%400===0))?29:28,31,30,31,30,31,31,30,31,30,31];
+ if(y<1000||mo<1||mo>12||da<1||da>dim[mo])return {d:'',bad:true};return {d:v,bad:false};}
 var CL={};D.cats.forEach(function(c){CL[c.id]=c.label;});
 function chips(box,onchange,limit){D.cats.forEach(function(c){var l=el('label',c.label),i=el('input');i.type='checkbox';i.value=c.id;l.prepend(i);
  l.onclick=function(ev){ev.preventDefault();var on=box.querySelectorAll('input:checked').length;
@@ -232,14 +291,16 @@ var names=[];R.forEach(function(r){if(names.indexOf(r.n)<0)names.push(r.n);});
 names.forEach(function(n){$('ckf').appendChild(el('option',n)).value=n;$('cknames').appendChild(el('option')).value=n;});
 K.forEach(function(k){var b=el('button',D.labels[k],'ckb');b.dataset.r=k;b.onclick=function(){cur=k;$('ckfrom').value='';$('ckto').value='';draw();};$('ckr').appendChild(b);});
 function filtered(){var q=$('cksearch').value.toLowerCase().split(/\s+/).filter(Boolean),nm=$('ckf').value,fc=picked($('ckfc')),
- d1=$('ckfrom').value,d2=$('ckto').value;
+ p1=pdate($('ckfrom').value),p2=pdate($('ckto').value),d1=p1.d,d2=p2.d;
+ if($('ckdmsg'))$('ckdmsg').textContent=(p1.bad||p2.bad||(d1&&d2&&d1>d2))?T.bad_date:'';
  return R.filter(function(r){if(d1||d2){if(d1&&r.day<d1)return false;if(d2&&r.day>d2)return false;}else if(r.e<D.cut[cur])return false;
   if(nm&&r.n!=nm)return false;if(fc.length&&!r.k.some(function(k){return fc.indexOf(k)>=0;}))return false;
   if(q.length){var h=[r.n,r.note,r.rn].concat(r.k.map(function(k){return CL[k]||k;})).join('\n').toLowerCase();
    if(!q.every(function(w){return h.indexOf(w)>=0;}))return false;}return true;});}
 function stl(s){return T[s]||s;}
 function ended(r){return r.st=='done'||r.st=='interrupted';}
-function draw(){[].forEach.call($('ckr').children,function(b){b.classList.toggle('on',!$('ckfrom').value&&!$('ckto').value&&b.dataset.r==cur);});
+function draw(){var d1=pdate($('ckfrom').value).d,d2=pdate($('ckto').value).d;
+ [].forEach.call($('ckr').children,function(b){b.classList.toggle('on',!d1&&!d2&&b.dataset.r==cur);});
  var rows=filtered(),Dt=$('ckdays'),C=$('ckcats'),S=$('cksum');[Dt,C,S].forEach(function(t){t.querySelectorAll('tr').forEach(function(x){x.remove();});});
  $('ckcount').textContent=f(T.matches,{n:rows.length});
  var hd=el('tr');[T.time+' ('+D.tz+')',T.name,T.category,T.note,T.duration,T.status,T.usage_d].forEach(function(x){hd.appendChild(el('th',x));});Dt.appendChild(hd);
