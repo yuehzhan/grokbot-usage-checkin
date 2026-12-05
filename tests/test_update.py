@@ -17,7 +17,7 @@ import self_update  # noqa: E402
 import usage_history  # noqa: E402
 
 GIT = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "init.defaultBranch=main",
-       "-c", "commit.gpgsign=false"]
+       "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 
 
 def g(cwd, *args):
@@ -191,7 +191,8 @@ class LineEndingTests(unittest.TestCase):
         g(self.dir, "init", "-q", "--bare", str(self.remote))
         g(self.remote, "symbolic-ref", "HEAD", "refs/heads/main")
         self.dev, self.app = self.dir / "dev", self.dir / "app"
-        g(self.dir, "clone", "-q", str(self.remote), str(self.dev))
+        g(self.dir, "clone", "-q", "-c", "core.autocrlf=false", str(self.remote), str(self.dev))
+        g(self.dev, "config", "core.autocrlf", "false")
         g(self.dev, "checkout", "-q", "-b", "main")
         (self.dev / "start.ps1").write_bytes(b"Write-Host hi\r\nexit 0\r\n")
         (self.dev / "app.py").write_text("v1\n", encoding="utf-8")
@@ -201,7 +202,8 @@ class LineEndingTests(unittest.TestCase):
         g(self.dev, "add", ".gitattributes")
         g(self.dev, "commit", "-q", "-m", "attributes")
         g(self.dev, "push", "-q", "origin", "main")
-        g(self.dir, "clone", "-q", str(self.remote), str(self.app))
+        g(self.dir, "clone", "-q", "-c", "core.autocrlf=false", str(self.remote), str(self.app))
+        g(self.app, "config", "core.autocrlf", "false")
         (self.app / "usage_config.json").write_text('{"lang": "en"}', encoding="utf-8")  # untracked, must survive
         st = (self.app / "start.ps1").stat()
         os.utime(self.app / "start.ps1", (st.st_atime + 5, st.st_mtime + 5))  # make git look at the content
@@ -284,6 +286,11 @@ class LineEndingTests(unittest.TestCase):
         self.assertIn("git reset --keep origin/main", log)
         self.assertIn("reset --keep worked", log)
         self.assert_updated(head)
+
+    def test_fixture_autocrlf_pinned_false(self):
+        self.assertIn("core.autocrlf=false", GIT)
+        for repo in (self.dev, self.app):
+            self.assertEqual(g(repo, "config", "--local", "--get", "core.autocrlf"), "false")
 
 
 class PlanTests(unittest.TestCase):

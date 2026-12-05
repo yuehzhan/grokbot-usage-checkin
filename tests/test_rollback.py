@@ -4,6 +4,7 @@ Every repository here is local and temporary (a bare "remote" plus clones). The 
 """
 import json
 import os
+import re
 import shutil
 import unittest
 from pathlib import Path
@@ -40,13 +41,18 @@ class VersionNotesTests(unittest.TestCase):
         v = read_text(os.path.join(ROOT, "VERSION")).strip()
         self.assertIsNotNone(self_update.parse_version(v))
         self.assertEqual(usage_history.APP_VERSION, v)
-        entries = self_update.parse_changelog(read_text(os.path.join(ROOT, "CHANGELOG.md")))  # the English one is maintained
+        log = read_text(os.path.join(ROOT, "CHANGELOG.md"))
+        entries = self_update.parse_changelog(log)  # the English one is maintained
         entries = [e for e in entries if not self_update._UNRELEASED_RE.match(e[1])]  # work in progress ("## [1.11.0] - Unreleased") is not a release yet
-        self.assertEqual(entries[0][0], self_update.parse_version(v))  # newest first, matches VERSION
+        latest_rel = ".".join(map(str, entries[0][0]))
+        if re.search(r"^##\s+\[Unreleased\]", log, re.M | re.I):
+            self.assertGreaterEqual(self_update.parse_version(v), entries[0][0])
+        else:
+            self.assertEqual(entries[0][0], self_update.parse_version(v))  # newest first, matches VERSION
         self.assertEqual([e[0] for e in entries], sorted([e[0] for e in entries], reverse=True))
         prev = ".".join(map(str, entries[1][0]))
-        t = self_update.notes_between(read_text(os.path.join(ROOT, "CHANGELOG.md")), prev)  # what an update shows
-        self.assertTrue(t.startswith(f"v{v} ("), t[:40])
+        t = self_update.notes_between(log, prev)  # what an update shows
+        self.assertTrue(t.startswith(f"v{latest_rel} ("), t[:40])
         self.assertEqual(t.count("\nv"), 0)  # only the newest entry
         self.assertEqual(self_update.CHANGELOG, "CHANGELOG.md")
         zh = read_text(os.path.join(ROOT, "CHANGELOG.zh-TW.md"))  # kept for now, with a note pointing to CHANGELOG.md

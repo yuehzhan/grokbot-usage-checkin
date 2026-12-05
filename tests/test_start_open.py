@@ -174,6 +174,35 @@ class StartOpensTests(unittest.TestCase):
         op.assert_not_called()
         self.assertFalse(r["ok"])
 
+    def test_fresh_start_running_but_no_url_is_not_a_hard_failure(self):
+        n = {"i": 0}
+
+        def fake_status(*_a, **_k):
+            n["i"] += 1
+            if n["i"] == 1:
+                return self._status(running=False, url=None)
+            return self._status(running=True, url=None)
+
+        with mock.patch.object(service, "status", side_effect=fake_status), \
+                mock.patch.object(service, "cleanup"), mock.patch.object(service.time, "sleep"), \
+                mock.patch.object(service.subprocess, "Popen"), \
+                mock.patch.object(service, "open_page") as op:
+            r = service.start(None, self.d, open_browser=False, wait=1)
+        op.assert_not_called()
+        self.assertTrue(r["ok"])
+        self.assertIsNone(r["url"])
+        self.assertIn("still starting", r["note"])
+
+    def test_already_running_without_url_after_wait_is_not_a_hard_failure(self):
+        with mock.patch.object(service, "status", return_value=self._status(url=None)), \
+                mock.patch.object(service.time, "sleep"), \
+                mock.patch.object(service, "open_page") as op:
+            r = service.start(None, self.d, open_browser=False, wait=0)
+        op.assert_not_called()
+        self.assertTrue(r["ok"])
+        self.assertIsNone(r["url"])
+        self.assertIn("still starting", r["note"])
+
 
 class LauncherTests(unittest.TestCase):
     def test_start_ps1_shows_url_respects_nobrowser_and_keeps_window_open(self):

@@ -8,6 +8,7 @@ from _helpers import scratch
 
 import usage_categories as uc
 import usage_checkins as ck
+import usage_checkins_ui as ui
 
 T0 = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)
 
@@ -157,6 +158,55 @@ class SearchTests(unittest.TestCase):
         js = ck.day_to_json(d0, self.lab)
         self.assertEqual(js["sessions"][0]["category_labels"], ["Code"])
         self.assertIsNone(ck.group_by_day(ck.search(self.sess, "", self.lab), [], timezone.utc)[0]["usage_rise"])
+
+
+class DateInputTests(unittest.TestCase):
+    def test_pane_html_uses_text_date_inputs_in_every_language(self):
+        for lg in tuple(ui.LANGS) + ("zh-CN", "ja", "ko"):
+            tbl = ui.for_lang(lg)
+            self.assertEqual(set(ui.KEYS) - set(tbl), set(), lg)
+            self.assertTrue(tbl["bad_date"].strip(), lg)
+            pane = ui.pane_html(tbl)
+            self.assertNotIn("type='date'", pane, lg)
+            self.assertNotIn('type="date"', pane, lg)
+            self.assertIn("id='ckfrom'", pane, lg)
+            self.assertIn("id='ckto'", pane, lg)
+            self.assertIn("type='text'", pane, lg)
+            self.assertEqual(pane.count("placeholder='YYYY-MM-DD'"), 2, lg)
+            self.assertIn("id='ckdmsg'", pane, lg)
+
+    def test_parse_date_valid_invalid_empty_partial_and_swapped(self):
+        for d in ("2026-03-02", "2024-02-29", "2000-02-29", "2026-12-31"):
+            self.assertEqual(ui.parse_date(d), (d, False), d)
+            self.assertEqual(ui.parse_date(f"  {d} "), (d, False), d)
+        for empty in ("", "   ", None):
+            self.assertEqual(ui.parse_date(empty), (None, False), empty)
+        for partial in ("2", "20", "2026", "2026-", "2026-0", "2026-03", "2026-03-", "2026-03-0"):
+            self.assertEqual(ui.parse_date(partial), (None, False), partial)
+        for bad in ("2026-02-29", "2026-02-30", "1900-02-29", "2026-13-01", "2026-00-10", "2026-04-31",
+                    "2026-01-00", "02-03-2026", "2026-15-03", "2026/03/02", "2026-3-2", "not-a-date"):
+            self.assertEqual(ui.parse_date(bad), (None, True), bad)
+
+    def test_date_range_and_inclusive_filtering(self):
+        days = ["2026-03-01", "2026-03-02", "2026-03-05", "2026-03-10"]
+        self.assertEqual(ui.parse_date_range("", ""), (None, None, False))
+        self.assertEqual(ui.parse_date_range("2026-03", ""), (None, None, False))
+        self.assertEqual(ui.parse_date_range("2026-02-29", ""), (None, None, True))
+        self.assertEqual(ui.parse_date_range("2026-03-10", "2026-03-02"), ("2026-03-10", "2026-03-02", True))
+        self.assertEqual(ui.filter_days(days, "", ""), days)
+        self.assertEqual(ui.filter_days(days, "2026-03", ""), days)  # incomplete input ignored while typing
+        self.assertEqual(ui.filter_days(days, "2026-02-29", ""), days)  # invalid input ignored
+        self.assertEqual(ui.filter_days(days, "2026-03-02", ""), ["2026-03-02", "2026-03-05", "2026-03-10"])
+        self.assertEqual(ui.filter_days(days, "", "2026-03-05"), ["2026-03-01", "2026-03-02", "2026-03-05"])
+        self.assertEqual(ui.filter_days(days, "2026-03-02", "2026-03-05"), ["2026-03-02", "2026-03-05"])
+        self.assertEqual(ui.filter_days(days, "2026-03-02", "2026-03-02"), ["2026-03-02"])
+        self.assertEqual(ui.filter_days(days, "2026-03-10", "2026-03-02"), [])  # swapped From > To
+
+    def test_checkin_controls_match_toolbar_font_size(self):
+        self.assertIn(".ckform,.ckfilter,#p-checkin input,#p-checkin select,#p-checkin .ckb,#ckr button{font-size:13px}",
+                      ui.CSS)
+        self.assertNotIn("h1", ui.CSS)
+        self.assertNotIn("table{", ui.CSS)
 
 
 if __name__ == "__main__":

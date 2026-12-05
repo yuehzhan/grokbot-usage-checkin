@@ -11,7 +11,7 @@ from pathlib import Path
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
-from _helpers import read_text, request, scratch, start_server, stop_server
+from _helpers import ROOT, read_text, request, scratch, start_server, stop_server
 import usage_history as uh  # noqa: E402
 from test_clock_palette import write_samples  # noqa: E402
 from test_lang_tz import ctx  # noqa: E402
@@ -156,6 +156,33 @@ class IntervalServerTests(unittest.TestCase):
         code, j = self._post({"minutes": 30})
         self.assertEqual((code, j.get("code")), (400, "manual_mode"))
         self.assertNotIn("sample_interval_minutes", json.loads(cfg.read_text(encoding="utf-8")))
+
+
+class ReadmeTests(unittest.TestCase):
+    def test_unofficial_disclaimer_in_both_readmes(self):
+        en = read_text(os.path.join(ROOT, "README.md"))
+        zh = read_text(os.path.join(ROOT, "README.zh-TW.md"))
+        for doc, install_hdr in ((en, "## One-click install"), (zh, "## 一鍵安裝")):
+            head = doc[:doc.index(install_hdr)]
+            self.assertIn("SpaceXAI", head)
+            self.assertIn("Cursor", head)
+            self.assertIn("/usage", head)
+            self.assertIn('pct_source: "manual"', head)
+            self.assertIn("https://x.ai/legal/x-subscription-terms-of-service", head)
+            self.assertIn("https://x.ai/legal/acceptable-use-policy", head)
+
+    def test_bot_15_minute_interval_hint_in_both_readmes(self):
+        en = read_text(os.path.join(ROOT, "README.md"))
+        zh = read_text(os.path.join(ROOT, "README.zh-TW.md"))
+        iv_en = en[en.index("**Read interval**"):en.index("**Mascot**")]
+        self.assertIn("15 minutes", iv_en)
+        self.assertIn("default stays 60 minutes", iv_en)
+        bot_en = en[en.index("Bot Contract"):]
+        self.assertIn("15 minutes", bot_en)
+        iv_zh = zh[zh.index("- **讀取間隔**"):zh.index("- **小圓**")]
+        self.assertIn("15 分鐘", iv_zh)
+        self.assertIn("預設仍是 60 分鐘", iv_zh)
+        self.assertEqual(uh.INTERVAL_DEFAULT, 60)
 
 
 if __name__ == "__main__":

@@ -278,6 +278,31 @@ class ClockBadgeTests(unittest.TestCase):
             self.assertGreaterEqual(t.get_fontsize(), 16)
             plt.close(fig)
 
+    def test_sparse_range_notice_clears_legend(self):
+        import matplotlib.pyplot as plt
+        d = Path(scratch())
+        try:
+            write_week(str(d))
+            for lg in ("en", "zh-TW", "fr", "es", "de"):
+                c = ctx(d, lang=lg)
+                _, zl, now, sums = uh._history_inputs(c)
+                S = sums[0]
+                self.assertTrue(S["sparse"], lg)
+                figs = []
+                with mock.patch.object(plt, "close", side_effect=lambda f: figs.append(f)):
+                    uh.draw_range(c, S, d / f"r-{lg}.png", now, zl)
+                fig = figs[-1]
+                ax = fig.axes[5]
+                r = fig.canvas.get_renderer()
+                leg_box = ax.get_legend().get_window_extent(r)
+                want = c.L["sparse_short"].format(n=S["n"], m=S["minw"])
+                txt = [t for t in ax.texts if t.get_text() == want]
+                self.assertEqual(len(txt), 1, lg)
+                self.assertFalse(txt[0].get_window_extent(r).overlaps(leg_box), lg)
+                plt.close(fig)
+        finally:
+            shutil.rmtree(d)
+
 
 class SwitchTests(unittest.TestCase):
     """The language menu switches both ways while the server runs, survives reloads and a restart, and the
