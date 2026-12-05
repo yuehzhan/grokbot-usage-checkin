@@ -6,6 +6,33 @@ MAJOR for changes that need you to do something, MINOR for new features, PATCH f
 The current version is in the `VERSION` file and shown small at the top of the page.
 The changelog is kept in English only; [CHANGELOG.zh-TW.md](CHANGELOG.zh-TW.md) is no longer updated.
 
+## [1.14.0] - 2026-12-05
+
+### Added
+- **The page opens before the charts are drawn.** The viewer now listens (and writes `history_server.json`) before the first chart
+  draw, so on a slow computer the page opens at once with a short "Updating charts…" note instead of waiting 80–130 seconds.
+  Drawing runs in one background thread; the launcher's 240-second wait is unchanged.
+- **Charts update section by section, without reloading the page.** A redraw goes This week → Clock → 1 month → 3 months →
+  6 months → 1 year; each section's image is swapped in (preloaded first) as soon as it is written, while the other charts stay
+  as they were with the "Updating charts…" note. When the round finishes, the text (last update, range tables, clock subtitles,
+  ledger) is updated in place through the new read-only `GET /api/page-data`; the open tab, scroll position and buttons keep
+  working. `/api/status` reports the progress (`round`, `completed_round`, `pending_round`, `round_state`, `sections`).
+- **Refresh returns at once.** `POST /api/refresh` answers `202` with a round number and reads and draws in the background; the
+  button keeps its elapsed-seconds counter. Clicks while a refresh runs join it (no second read); clicks during another redraw
+  queue one refresh after it. The cooldown (`429`) is unchanged.
+- **Palette switches cut in.** Switching palettes during a redraw waits only for the chart being drawn, not the whole round.
+  Drawing is still one chart at a time.
+
+### Changed
+- **One data snapshot per round.** Each redraw reads the samples, week file and check-ins once, so every chart in the round shows
+  the same moment, and one render id is used for the whole round (palette images are never half old, half new).
+- Check-ins and page settings (language, time zone, offset, sensitivity, patterns) redraw through the same background queue;
+  their API replies still come after the redraw, as before.
+
+### Fixed
+- **A draw longer than 5 minutes no longer shows "Could not draw charts".** The page keeps waiting (polling every 5 s after
+  5 minutes) and shows the charts when they are ready; it only reports a failure when the server does.
+
 ## [1.13.1] - 2026-12-05
 
 ### Added

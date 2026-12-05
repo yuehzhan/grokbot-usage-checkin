@@ -76,6 +76,7 @@ STR = {
         "collecting": "Collecting data ({n}/{m})", "clock_note": "Times in {z} · length/color = avg % increase in that hour · resets counted from new value · long gaps skipped",
         "ck_legend": "Check-ins ({n})", "last": "Last update: {t} ({z})", "last_short": "Last update: {t}", "refresh": "⟳ Refresh", "loading": "Loading…", "refreshing": "⟳ Refreshing… {s} s",
         "ph_read": "Reading usage from Grok Build…", "ph_draw": "Drawing charts…",
+        "charts_updating": "Updating charts…", "charts_failed": "Could not draw charts",
         "range": "Range", "name": "Name", "all": "All", "note": "Note", "time": "Time", "recent": "Recent check-ins",
         "per_name": "Per name", "top_hour": "Most common hour", "none_ck": "No check-ins yet", "ck_btn": "Check in",
         "ck_hint": "Open this page through the local server to check in here, or run: usage_history.py checkin <name> [note] --category <id>",
@@ -108,6 +109,7 @@ STR = {
         "collecting": "資料收集中（{n}/{m}）", "clock_note": "時刻為 {z} · 長度/顏色 = 該小時平均用量增加 · 週重置以新值計 · 間隔過長略過",
         "ck_legend": "打卡（{n} 次）", "last": "最後更新：{t}（{z}）", "last_short": "最後更新：{t}", "refresh": "⟳ 重新整理", "loading": "讀取中…", "refreshing": "⟳ 更新中… {s} 秒",
         "ph_read": "正在從 Grok Build 讀取用量…", "ph_draw": "正在產生圖表…",
+        "charts_updating": "更新中…", "charts_failed": "圖表產生失敗",
         "range": "範圍", "name": "名字", "all": "全部", "note": "備註", "time": "時間", "recent": "最近打卡", "per_name": "各名字統計",
         "top_hour": "最常時段", "none_ck": "尚無打卡", "ck_btn": "打卡",
         "ck_hint": "以本機服務開啟此頁才能在這裡打卡；或執行：usage_history.py checkin <名字> [備註] --category <類別id>",
@@ -121,6 +123,7 @@ STR = {
 # privacy / numeric: word-free symbols only (no service, product, timezone or city names)
 STR["zh-CN"] = dict(STR["zh-TW"], **{
     "refreshing": "⟳ 更新中… {s} 秒", "ph_read": "正在从 Grok Build 读取用量…", "ph_draw": "正在生成图表…",
+    "charts_updating": "更新中…", "charts_failed": "图表生成失败",
     "clock_tab": "时钟", "clock_1d": "用量时钟 — 近 24 小时", "clock_r": "用量时钟 — {r}",
     "clock_rt": {"wk": "本周", "1m": "近一月", "3m": "近一季", "6m": "近半年", "1y": "近一年", "all": "全部"},
     "clock_ro": {"wk": "本周", "1m": "近一月", "3m": "近一季", "6m": "近半年", "1y": "近一年", "all": "全部"}, "clock_rl": "范围",
@@ -145,6 +148,7 @@ STR["numeric"] = dict(STR["en"], **{
     "clock_wd": ["1", "2", "3", "4", "5", "6", "7"], "clock_day": "{md}", "clock_wkl": "{i}: {a}–{b}", "clock_mon": "{y}-{m:02d}", "clock_q": "{y} Q{q}",
     "clock_today": "{l} ●", "clock_curp": "{l} ●", "clock_note_g": "", "clock_peak": "▲ {h}–{h2}  +{v:.1f}  ({n})", "clock_none": "∅",
     "collecting": "{n}/{m}", "clock_note": "", "ck_legend": "✓ {n}", "last": "↻ {t}", "last_short": "↻ {t}", "refresh": "↻", "loading": "…", "refreshing": "… {s}", "ph_read": "", "ph_draw": "",
+    "charts_updating": "…", "charts_failed": "×",
     "range": "", "name": "", "all": "∗", "note": "", "time": "", "recent": "✓", "per_name": "∑", "top_hour": "▲",
     "none_ck": "∅", "ck_btn": "✓", "ck_hint": "", "week": "", "days": "D", "peak": "▲", "pace": "→", "at100": "100",
     "yes": "▲", "month": "", "amount": "$", "weekly_detail": "", "conn_err": "×", "clock_sh": "", "clock_sl": {"am": "", "pm": ""}, "clock_sa": "", "clock_sub": "", "no_clock": "∅", "hour_fmt": "{h}",
@@ -1198,15 +1202,16 @@ def load_weeks(ctx):
             ws = d0.astimezone()
         days = []
         try:
-            for r in csv.DictReader(p.open(encoding="utf-8")):
-                try:
-                    dt = datetime.strptime(r["date"], "%Y-%m-%d").replace(hour=12)
-                    note = (r.get("note") or "").strip()
-                    if len(note) >= 4 and note[:5].replace(":", "").isdigit() and ":" in note[:5]:
-                        hh, mm = note[:5].split(":"); dt = dt.replace(hour=int(hh), minute=int(mm))
-                    days.append((int(r["day"]), ctx.disp(dt).replace(tzinfo=None), ctx.show(float(r["pct"]))))  # CSV stays raw
-                except Exception:
-                    continue
+            with p.open(encoding="utf-8") as fh:
+                for r in csv.DictReader(fh):
+                    try:
+                        dt = datetime.strptime(r["date"], "%Y-%m-%d").replace(hour=12)
+                        note = (r.get("note") or "").strip()
+                        if len(note) >= 4 and note[:5].replace(":", "").isdigit() and ":" in note[:5]:
+                            hh, mm = note[:5].split(":"); dt = dt.replace(hour=int(hh), minute=int(mm))
+                        days.append((int(r["day"]), ctx.disp(dt).replace(tzinfo=None), ctx.show(float(r["pct"]))))  # CSV stays raw
+                    except Exception:
+                        continue
         except Exception as exc:
             print(f"Warning: skip {p}: {exc}", file=sys.stderr); continue
         if not days:
@@ -1227,22 +1232,24 @@ def load_extra(ctx):
     p = Path(ctx.extra_csv)
     if not p.exists():
         return out
-    for r in usage_checkins.dict_rows(p.open(encoding="utf-8")):
-        try:
-            out.append((ctx.disp(datetime.fromisoformat(r["time"].strip())).replace(tzinfo=None), float(r["usd_used"])))
-        except Exception:
-            continue
+    with p.open(encoding="utf-8") as fh:
+        for r in usage_checkins.dict_rows(fh):
+            try:
+                out.append((ctx.disp(datetime.fromisoformat(r["time"].strip())).replace(tzinfo=None), float(r["usd_used"])))
+            except Exception:
+                continue
     return sorted(out)
 
 
 def load_samples(ctx):
     p = ctx.data_dir / "samples.csv"; out = []
     if p.exists():
-        for r in usage_checkins.dict_rows(p.open(encoding="utf-8")):
-            try:
-                out.append((ctx.disp(datetime.fromisoformat(r["timestamp"].strip())), float(r["pct"])))
-            except Exception:
-                continue
+        with p.open(encoding="utf-8") as fh:
+            for r in usage_checkins.dict_rows(fh):
+                try:
+                    out.append((ctx.disp(datetime.fromisoformat(r["timestamp"].strip())), float(r["pct"])))
+                except Exception:
+                    continue
     return sorted(out)
 
 
@@ -1262,16 +1269,20 @@ def load_events(ctx):
     return usage_checkins.read(str(ctx.data_dir / "checkins.csv"), ctx.categories)
 
 
-def load_checkins(ctx):
-    """Check-in marks for the charts: points and session starts (end rows are not marks)."""
+def _checkins_from_events(ctx, events):
     out = [{"t": ctx.disp(e["t"]), "name": e["name"], "note": e["note"], "category": e["cats"][0], "cats": e["cats"],
-            "phase": e["phase"]} for e in load_events(ctx) if e["phase"] != "end"]
+            "phase": e["phase"]} for e in events if e["phase"] != "end"]
     names = []
     for r in out:
         if r["name"] not in names:
             names.append(r["name"])
     colors = {n: CHECKIN_PALETTE[i % len(CHECKIN_PALETTE)] for i, n in enumerate(names)}
     return out, names, colors
+
+
+def load_checkins(ctx):
+    """Check-in marks for the charts: points and session starts (end rows are not marks)."""
+    return _checkins_from_events(ctx, load_events(ctx))
 
 
 def load_sessions(ctx, now=None):
@@ -1287,13 +1298,20 @@ def public_alias(ctx, names):
     return {n: (f"#{i + 1}" if ctx.privacy else n) for i, n in enumerate(names)}
 
 
-def checkin_page_data(ctx, sums):
-    _, names, colors = load_checkins(ctx)
-    sess = load_sessions(ctx)
+def checkin_page_data(ctx, sums, snap=None):
+    if snap is not None:
+        _, names, colors = snap["checkins"]
+        sess = usage_checkins.sessions(snap["events"], snap["nowa"], ctx.open_limit_hours)
+        samples = snap["hud_samples"]
+        usage_checkins.attach_usage(sess, samples, max(usage_checkins.DEFAULT_USAGE_TOLERANCE_MIN, 1.5 * ctx.interval))
+    else:
+        _, names, colors = load_checkins(ctx)
+        sess = load_sessions(ctx)
+        samples = usage_checkins.load_samples(str(ctx.data_dir / "samples.csv"))
     return usage_checkins_ui.page_data(
         sess, public_alias(ctx, names), colors, ctx.cat_label, ctx.categories.ids, ctx.max_categories, ctx.tz,
         {S["key"]: int(S["start"].replace(tzinfo=ctx.tz).timestamp()) for S in sums}, {S["key"]: S["label"] for S in sums},
-        ctx.ck_strings(), usage_checkins.load_samples(str(ctx.data_dir / "samples.csv")),
+        ctx.ck_strings(), samples,
         {"write": "/api/checkin", "status": "/api/status"}, ctx.privacy, ctx.zlabel())
 
 
@@ -1354,6 +1372,23 @@ def summarize(ctx, weeks, extra, key, months, minw, now):
             "avg": (sum(peaks) / len(peaks)) if peaks else None, "hit100": sum(w["hit100"] for w in sel),
             "over": sum(w["over"] for w in sel), "spend": dict(sorted(spend.items())), "spend_total": sum(spend.values()),
             "sparse": len(sel) < minw, "minw": minw}
+
+
+def _save_png(plt, fig, path, **kw):
+    """Write PNG via a temp file and os.replace so a reader never sees a half-written chart."""
+    p = Path(path)
+    tmp = p.with_name(p.name + ".tmp")
+    try:
+        fig.savefig(tmp, format="png", **kw)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    finally:
+        plt.close(fig)
+    os.replace(tmp, p)
 
 
 def draw_range(ctx, S, path, now, zl):
@@ -1444,7 +1479,7 @@ def draw_range(ctx, S, path, now, zl):
         ax2.set_xticks([]); ax2.set_yticks([])
         ax2.text(0.5, 0.5, L["no_spend"], transform=ax2.transAxes, color=T["dim"], ha="center", va="center", fontsize=11)
     hdr.text(0.5, 0.018, L["footer"].format(t=f"{now:%Y-%m-%d %H:%M}", z=zl, p=ctx.pace), color=T["dim"], fontsize=9, ha="center", fontweight="bold")
-    fig.savefig(path, facecolor=T["bg_color"]); plt.close(fig)
+    _save_png(plt, fig, path, facecolor=T["bg_color"])
 
 
 def hourly_rates(samples, since, max_gap_h, until=None):
@@ -1761,7 +1796,7 @@ def draw_clock(ctx, samples, cks, colors, path, title, since, now, zl, key="1d",
         badge = fig.text(0.95, 0.94, L["collecting"].format(n=n, m=need), color=T["notice_color"], fontsize=11, fontweight="bold", ha="right", va="center",
                  bbox=dict(boxstyle="round,pad=0.35", facecolor=_blend(T["bg_color"], T["notice_color"], 0.12), edgecolor=T["notice_color"]))
         _clear_badge(fig, title_t, badge)
-    fig.savefig(path, facecolor=T["bg_color"]); plt.close(fig)
+    _save_png(plt, fig, path, facecolor=T["bg_color"])
 
 
 def _clear_badge(fig, title_t, badge):
@@ -1785,6 +1820,82 @@ def _clear_badge(fig, title_t, badge):
 
 CLOCK_JSON_RE = re.compile(r"^clock-(1d|[a-z0-9]{1,4}-(ot|os|sd))((?:-auto)?-am|(?:-auto)?-pm)?\.json$")  # check-in dot tooltips (clock_hotspots)
 GEN_FILE = ".gen"  # history/.gen: id of the latest render; history/pal/<name>/.gen: render that palette matches
+ROUND_SECTIONS = ("wk", "clock", "1m", "3m", "6m", "1y")
+_GEN_LOCK = threading.Lock()
+_LAST_GEN_NS = 0
+
+
+def _mint_gen():
+    """Monotonically increasing hex generation id across rounds and on-demand palette renders."""
+    global _LAST_GEN_NS
+    with _GEN_LOCK:
+        ns = max(time.time_ns(), _LAST_GEN_NS + 1)
+        _LAST_GEN_NS = ns
+        return f"{ns:x}"
+
+
+class _DrawGate:
+    """Exclusive reentrant matplotlib draw lock where priority callers (palette switches) cut ahead of queued sections."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._owner = None
+        self._depth = 0
+        self._prio_waiters = 0
+
+    def acquire(self, blocking=True, priority=False):
+        tid = threading.get_ident()
+        with self._cond:
+            if self._owner == tid:
+                self._depth += 1
+                return True
+            if not blocking:
+                if self._owner is not None or (not priority and self._prio_waiters > 0):
+                    return False
+                self._owner = tid
+                self._depth = 1
+                return True
+            if priority:
+                self._prio_waiters += 1
+            try:
+                while self._owner is not None or (not priority and self._prio_waiters > 0):
+                    self._cond.wait()
+                self._owner = tid
+                self._depth = 1
+                return True
+            finally:
+                if priority:
+                    self._prio_waiters -= 1
+                    self._cond.notify_all()
+
+    def release(self):
+        with self._cond:
+            if self._owner != threading.get_ident():
+                raise RuntimeError("cannot release unowned draw gate")
+            self._depth -= 1
+            if self._depth == 0:
+                self._owner = None
+                self._cond.notify_all()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *_a):
+        self.release()
+
+    def priority(self):
+        gate = self
+
+        class _PrioCtx:
+            def __enter__(self):
+                gate.acquire(priority=True)
+                return gate
+
+            def __exit__(self, *_a):
+                gate.release()
+
+        return _PrioCtx()
 
 
 def _cycle_palettes(ctx):
@@ -1813,23 +1924,33 @@ def _write_text(p, text):
     tmp = p.with_name(p.name + ".tmp"); tmp.write_text(text, encoding="utf-8"); os.replace(tmp, p)
 
 
-def _new_gen(ctx, names):
+def _new_gen(ctx, names, gen=None):
     """A fresh render id; palettes not drawn in this pass become stale and are redrawn on demand."""
-    gen = f"{time.time_ns():x}"
+    gen = gen or _mint_gen()
     _write_text(ctx.hist_dir / GEN_FILE, gen)
     for _, d in _palette_dirs(ctx, names):
         _write_text(d / GEN_FILE, gen)
     return gen
 
 
-def _publish_default(ctx, files):
-    """Copy the configured palette's images to history/ (what index.html embeds)."""
+def _stage_dirs(stage_root, names):
+    return [(name, stage_root / name) for name in names]
+
+
+def _publish_files(src, dst, files):
     import shutil
-    src = ctx.hist_dir / "pal" / ctx.pal_key
+    dst.mkdir(parents=True, exist_ok=True)
     for fn in files:
         if (src / fn).exists():
-            tmp = ctx.hist_dir / (fn + ".tmp")
-            shutil.copyfile(src / fn, tmp); os.replace(tmp, ctx.hist_dir / fn)
+            tmp = dst / (fn + ".tmp")
+            shutil.copyfile(src / fn, tmp)
+            os.replace(tmp, dst / fn)
+
+
+def _publish_default(ctx, files, src_root=None):
+    """Copy the configured palette's images to history/ (what index.html embeds)."""
+    src = (src_root or (ctx.hist_dir / "pal")) / ctx.pal_key
+    _publish_files(src, ctx.hist_dir, files)
 
 
 def _with_palette(ctx, name, fn):
@@ -1875,9 +1996,9 @@ def clock_file(key, mode=None, dial="24"):
     return f"clock-1d{sfx}.png" if key == "1d" else f"clock-{key}-{mode or CLOCK_MODES[0]}{sfx}.png"
 
 
-def _draw_clocks(ctx, names, now, zl, s, ck, items=(("1d", None), ("wk", "ot"))):
+def _draw_clocks(ctx, names, now, zl, s, ck, items=(("1d", None), ("wk", "ot")), out_dirs=None):
     cks, _, colors = ck
-    for name, d in _palette_dirs(ctx, names):
+    for name, d in (out_dirs if out_dirs is not None else _palette_dirs(ctx, names)):
         d.mkdir(parents=True, exist_ok=True)
         for key, mode, *dl in items:
             dial = dl[0] if dl else "24"
@@ -1928,55 +2049,64 @@ NEW_VIEW_FILES = ("week-daily-new.png", "week-hourly-new.png")
 SEL_SPRITES = tuple(f"{fn[:-4]}-{k}.png" for fn in WEEK_VIEW_FILES[1:] + NEW_VIEW_FILES for k in ("off", "on"))  # linked selection (chart_hud.write_sel_sprites)
 HOURLY_ROWS_FILE = "week-hourly-rows.png"  # every hour row of the per-hour list as one tall picture the page scrolls (chart_hud.write_hourly_strip)
 HOURLY_ROWS_FILE_NEW = "week-hourly-new-rows.png"  # the same, newest first
+WEEK_ALL_FILES = WEEK_VIEW_FILES + NEW_VIEW_FILES + SEL_SPRITES + (HOURLY_ROWS_FILE, HOURLY_ROWS_FILE_NEW, "week-current.json")
 INC_VIEWS = (("daily", WEEK_VIEW_FILES[1], "old"), ("hourly", WEEK_VIEW_FILES[2], "old"),
              ("daily-new", NEW_VIEW_FILES[0], "new"), ("hourly-new", NEW_VIEW_FILES[1], "new"))  # page view key, file, list order
 
 
+def _draw_week_to_dirs(ctx, ws, rows, samples, out_dirs):
+    import chart_hud
+    for name, d in out_dirs:
+        d.mkdir(parents=True, exist_ok=True)
+        base, pat = usage_palette.split_key(strip_offset(name))
+        hcfg = {"lang": "numeric" if ctx.privacy else ctx.lang, "privacy": ctx.privacy, "pace": ctx.pace,
+                "palette": base, "reset_hm": f"{ws.astimezone(ctx.tz):%H:%M}",
+                "accent_color": _theme_explicit_value(ctx.theme_path, "accent"),
+                "patterns": pat or bool(_theme_file(ctx.theme_path).get("patterns")),
+                "display_offset": ctx.display_offset, "reset_at": shown_reset(ctx), "tz": ctx.tz_spec,
+                "forecast_sensitivity": ctx.forecast_sensitivity, "samples": samples}
+        # 本週總覽 (default) + 每日增量 per day / per hour: same header and cards, the page switches between them
+        sels = {}
+        for view, fn, order in INC_VIEWS:
+            vm = chart_hud.render(rows, str(d / fn), f"{ws.astimezone(ctx.tz):%Y-%m-%d}",
+                                  dict(hcfg, view=view.split("-")[0], list_order=order, sel_sprites=True))
+            if (vm or {}).get("sel"):
+                sels[view] = vm["sel"]
+            else:  # no selection this time (e.g. too few hourly readings): drop sprites left by an earlier render
+                for k in ("off", "on"):
+                    (d / f"{fn[:-4]}-{k}.png").unlink(missing_ok=True)
+                if view.startswith("hourly"):
+                    (d / (HOURLY_ROWS_FILE_NEW if order == "new" else HOURLY_ROWS_FILE)).unlink(missing_ok=True)
+        meta = chart_hud.render(rows, str(d / "week-current.png"), f"{ws.astimezone(ctx.tz):%Y-%m-%d}", dict(hcfg, view="week")) or {}
+        if sels:  # where the 每日增量 days / hours are on each picture, and which one is selected when the page opens
+            meta["sel"] = sels
+        meta["have_inc"] = all((d / f).exists() for f in WEEK_VIEW_FILES[1:])
+        meta["have_new"] = bool(meta["have_inc"] and all((d / f).exists() for f in NEW_VIEW_FILES))
+        # gauge geometry/colours for the page's animated overlay (the PNG stays the static export)
+        _write_text(d / "week-current.json", json.dumps(meta, ensure_ascii=False))
+
+
 def render_current_week(ctx, nowa, names=None):
     """'This week' tab: the current week's daily cumulative chart (chart_hud) for the given palettes."""
-    out = ctx.hist_dir / "week-current.png"
     publish = names is None or ctx.pal_key in names
     try:
         ws = _period_start(ctx, nowa)
         f = ctx.data_dir / f"week-{ws.astimezone(ctx.tz):%Y-%m-%d}.csv"
-        rows = [r for r in csv.DictReader(f.open(encoding="utf-8"))] if f.exists() else []
+        if f.exists():
+            with f.open(encoding="utf-8") as fh:
+                rows = list(csv.DictReader(fh))
+        else:
+            rows = []
         if not rows:
             for d in ([ctx.hist_dir] if publish else []) + [dd for _, dd in _palette_dirs(ctx, names)]:
-                for fn in WEEK_VIEW_FILES + NEW_VIEW_FILES + SEL_SPRITES + (HOURLY_ROWS_FILE, HOURLY_ROWS_FILE_NEW, "week-current.json"):
-                    if (d / fn).exists():
-                        (d / fn).unlink()
+                for fn in WEEK_ALL_FILES:
+                    (d / fn).unlink(missing_ok=True)
             return False
-        import chart_hud
         # hourly readings narrow a mid-week reset's estimated time (usage_rate.py)
         samples = usage_checkins.load_samples(str(ctx.data_dir / "samples.csv"))
-        for name, d in _palette_dirs(ctx, names):
-            d.mkdir(parents=True, exist_ok=True)
-            base, pat = usage_palette.split_key(strip_offset(name))
-            hcfg = {"lang": "numeric" if ctx.privacy else ctx.lang, "privacy": ctx.privacy, "pace": ctx.pace,
-                    "palette": base, "reset_hm": f"{ws.astimezone(ctx.tz):%H:%M}",
-                    "accent_color": _theme_explicit_value(ctx.theme_path, "accent"),
-                    "patterns": pat or bool(_theme_file(ctx.theme_path).get("patterns")),
-                    "display_offset": ctx.display_offset, "reset_at": shown_reset(ctx), "tz": ctx.tz_spec,
-                    "forecast_sensitivity": ctx.forecast_sensitivity, "samples": samples}
-            # 本週總覽 (default) + 每日增量 per day / per hour: same header and cards, the page switches between them
-            sels = {}
-            for view, fn, order in INC_VIEWS:
-                vm = chart_hud.render(rows, str(d / fn), f"{ws.astimezone(ctx.tz):%Y-%m-%d}",
-                                      dict(hcfg, view=view.split("-")[0], list_order=order, sel_sprites=True))
-                if (vm or {}).get("sel"):
-                    sels[view] = vm["sel"]
-                else:  # no selection this time (e.g. too few hourly readings): drop sprites left by an earlier render
-                    for k in ("off", "on"):
-                        (d / f"{fn[:-4]}-{k}.png").unlink(missing_ok=True)
-                    if view.startswith("hourly"):
-                        (d / (HOURLY_ROWS_FILE_NEW if order == "new" else HOURLY_ROWS_FILE)).unlink(missing_ok=True)
-            meta = chart_hud.render(rows, str(d / "week-current.png"), f"{ws.astimezone(ctx.tz):%Y-%m-%d}", dict(hcfg, view="week"))
-            if sels:  # where the 每日增量 days / hours are on each picture, and which one is selected when the page opens
-                meta["sel"] = sels
-            # gauge geometry/colours for the page's animated overlay (the PNG stays the static export)
-            _write_text(d / "week-current.json", json.dumps(meta or {}, ensure_ascii=False))
+        _draw_week_to_dirs(ctx, ws, rows, samples, _palette_dirs(ctx, names))
         if publish:
-            _publish_default(ctx, list(WEEK_VIEW_FILES) + list(NEW_VIEW_FILES) + list(SEL_SPRITES) + [HOURLY_ROWS_FILE, HOURLY_ROWS_FILE_NEW, "week-current.json"])
+            _publish_default(ctx, list(WEEK_ALL_FILES))
         return True
     except Exception as exc:
         print(f"Warning: current week chart failed: {exc}", file=sys.stderr)
@@ -1989,11 +2119,120 @@ def _history_inputs(ctx):
     return nowa, zl, now, [summarize(ctx, weeks, extra, k, m, mw, now) for k, m, mw in RANGES]
 
 
-def _draw_ranges(ctx, names, sums, now, zl):
-    for name, d in _palette_dirs(ctx, names):
+def _draw_ranges(ctx, names, sums, now, zl, out_dirs=None):
+    for name, d in (out_dirs if out_dirs is not None else _palette_dirs(ctx, names)):
         d.mkdir(parents=True, exist_ok=True)
         for S in sums:
             _with_palette(ctx, name, lambda: draw_range(ctx, S, d / f"history-{S['key']}.png", now, zl))
+
+
+def _read_round_snapshot(ctx):
+    """Read all input CSVs once so every section of a render round sees a single consistent snapshot."""
+    nowa = ctx.now()
+    zl = ctx.zlabel(nowa)
+    now = nowa.replace(tzinfo=None, second=0, microsecond=0)
+    raw_samples = usage_checkins.load_samples(str(ctx.data_dir / "samples.csv"))
+    clock_samples = sorted((t, float(v)) for t, v in ((ctx.disp(ts), val) for ts, val in raw_samples if val is not None)
+                           if t <= nowa)
+    events = load_events(ctx)
+    checkins = _checkins_from_events(ctx, events)
+    weeks = load_weeks(ctx)
+    extra = load_extra(ctx)
+    sums = [summarize(ctx, weeks, extra, k, m, mw, now) for k, m, mw in RANGES]
+    ws = _period_start(ctx, nowa)
+    wf = ctx.data_dir / f"week-{ws.astimezone(ctx.tz):%Y-%m-%d}.csv"
+    if wf.exists():
+        with wf.open(encoding="utf-8") as fh:
+            week_rows = list(csv.DictReader(fh))
+    else:
+        week_rows = []
+    return {
+        "nowa": nowa, "zl": zl, "now": now, "names": _cycle_palettes(ctx),
+        "hud_samples": raw_samples, "clock_samples": clock_samples, "events": events, "checkins": checkins,
+        "sums": sums, "ws": ws, "week_rows": week_rows, "has_week": bool(week_rows),
+    }
+
+
+def _render_section_wk(ctx, snap, stage_root):
+    if not snap["week_rows"]:
+        for fn in WEEK_ALL_FILES:
+            (ctx.hist_dir / fn).unlink(missing_ok=True)
+        snap["has_week"] = False
+        return False
+    _draw_week_to_dirs(ctx, snap["ws"], snap["week_rows"], snap["hud_samples"], _stage_dirs(stage_root, snap["names"]))
+    _publish_default(ctx, list(WEEK_ALL_FILES), src_root=stage_root)
+    snap["has_week"] = True
+    return True
+
+
+def _render_section_clock(ctx, snap, stage_root):
+    _draw_clocks(ctx, snap["names"], snap["nowa"], snap["zl"], snap["clock_samples"], snap["checkins"],
+                 out_dirs=_stage_dirs(stage_root, snap["names"]))
+    _publish_default(ctx, ["clock-1d.png", clock_file("wk"), "clock-1d.json", clock_file("wk")[:-4] + ".json"],
+                     src_root=stage_root)
+    for old in ("clock-7d.png", "clock-all.png", "clock-wk.png"):
+        (ctx.hist_dir / old).unlink(missing_ok=True)
+
+
+def _render_section_range(ctx, snap, key, stage_root):
+    S = next(x for x in snap["sums"] if x["key"] == key)
+    _draw_ranges(ctx, snap["names"], [S], snap["now"], snap["zl"], out_dirs=_stage_dirs(stage_root, snap["names"]))
+    _publish_default(ctx, [f"history-{key}.png"], src_root=stage_root)
+
+
+def _range_tables_data(ctx, sums):
+    L = ctx.L
+    out = {}
+    for S in sums:
+        out[S["key"]] = {
+            "warn": L["sparse"].format(n=S["n"], m=S["minw"]) if S["sparse"] else "",
+            "weeks": [[f"{w['start']:%Y-%m-%d}", f"{w['last']}/{ctx.period_days}",
+                       f"{usage_palette.UP if w['over'] else usage_palette.DOWN} {w['peak']:.0f}%",
+                       f"{w['pace_ref']:.0f}%", L["yes"] if w["hit100"] else "—", bool(w["over"])]
+                      for w in reversed(S["weeks"])],
+            "empty": L["empty"],
+            "spend": [[k, f"${v:.2f}"] for k, v in S["spend"].items()],
+            "no_spend": L["no_spend"],
+        }
+    return out
+
+
+def _build_page_data(ctx, snap, gen):
+    try:
+        ledger = json.loads(Path(ctx.ledger_path).read_text(encoding="utf-8"))
+        if isinstance(ledger, dict):
+            ledger.pop("_newAlerts", None)
+    except Exception:
+        ledger = None
+    now, zl = snap["now"], snap["zl"]
+    return {
+        "ok": True,
+        "gen": gen,
+        "last_update": ctx.L["last"].format(t=f"{now:%H:%M}", z=zl),
+        "last_update_short": ctx.L.get("last_short", ctx.L["last"]).format(t=f"{now:%H:%M}", z=zl),
+        "clock_subs": clock_sub_texts(ctx.L, zl),
+        "ledger": ledger,
+        "ranges": _range_tables_data(ctx, snap["sums"]),
+    }
+
+
+def _commit_round(ctx, snap, stage_root, round_gen):
+    """Promote staged palette files atomically into history/pal/<name>/, write one .gen, HTML, and page_data."""
+    for name, sdir in _stage_dirs(stage_root, snap["names"]):
+        pdir = ctx.hist_dir / "pal" / name
+        pdir.mkdir(parents=True, exist_ok=True)
+        if sdir.exists():
+            for fp in sdir.iterdir():
+                if fp.is_file():
+                    os.replace(str(fp), str(pdir / fp.name))
+        if not snap.get("has_week"):
+            for fn in WEEK_ALL_FILES:
+                (pdir / fn).unlink(missing_ok=True)
+        for old in ("clock-7d.png", "clock-all.png", "clock-wk.png"):
+            (pdir / old).unlink(missing_ok=True)
+    _new_gen(ctx, snap["names"], gen=round_gen)
+    write_html(ctx, snap["sums"], snap["now"], snap["nowa"], snap["zl"], round_gen, pending=False, snap=snap)
+    return _build_page_data(ctx, snap, round_gen)
 
 
 def render_history(ctx):
@@ -2009,11 +2248,11 @@ def render_history(ctx):
             "ranges": {S["key"]: {"weeks": S["n"], "sparse": S["sparse"]} for S in sums}}
 
 
-def rewrite_page(ctx):
+def rewrite_page(ctx, pending=False):
     """Rebuild only index.html (no chart drawing), e.g. after a page-only switch such as the gauge animation."""
     ctx.hist_dir.mkdir(parents=True, exist_ok=True)
     nowa, zl, now, sums = _history_inputs(ctx)
-    write_html(ctx, sums, now, nowa, zl, _read_text(ctx.hist_dir / GEN_FILE))
+    write_html(ctx, sums, now, nowa, zl, _read_text(ctx.hist_dir / GEN_FILE), pending=pending)
     return {"ok": True, "html": str(ctx.hist_dir / "index.html")}
 
 
@@ -2072,13 +2311,16 @@ def render_palette(ctx, name, clock=None, mode=None, patterns=False, dial=None):
         out = {"ok": True, "name": name, "v": gen, "cached": not drew, "dial": dial}
         return dict(out, seconds=round(time.perf_counter() - t0, 2)) if drew else out
     ctx.hist_dir.mkdir(parents=True, exist_ok=True)
-    now, zl, s, ck = _clock_inputs(ctx)
-    _draw_clocks(ctx, [name], now, zl, s, ck)
-    nowa, zl2, now2, sums = _history_inputs(ctx)
-    _draw_ranges(ctx, [name], sums, now2, zl2)
-    render_current_week(ctx, nowa, [name])
+    snap = _read_round_snapshot(ctx)
+    _draw_clocks(ctx, [name], snap["nowa"], snap["zl"], snap["clock_samples"], snap["checkins"])
+    _draw_ranges(ctx, [name], snap["sums"], snap["now"], snap["zl"])
+    if snap["week_rows"]:
+        _draw_week_to_dirs(ctx, snap["ws"], snap["week_rows"], snap["hud_samples"], [(name, d)])
+    else:
+        for fn in WEEK_ALL_FILES:
+            (d / fn).unlink(missing_ok=True)
     if not gen:
-        gen = f"{time.time_ns():x}"; _write_text(ctx.hist_dir / GEN_FILE, gen)
+        gen = _mint_gen(); _write_text(ctx.hist_dir / GEN_FILE, gen)
     _write_text(d / GEN_FILE, gen)
     if extra:
         render_clock_range(ctx, name, clock, mode or "ot", raw)
@@ -2088,7 +2330,7 @@ def render_palette(ctx, name, clock=None, mode=None, patterns=False, dial=None):
 # Ledger status bar + browser notifications (Web Notifications API; permission is asked from a button,
 # never on load). When served, polls /api/ledger every 3 minutes; each alert id (one per day) fires once
 # (seen ids kept in localStorage).
-LEDGER_JS = "(function(){var $=id=>document.getElementById(id),served=/^https?:$/.test(location.protocol),led=null,S=JSON.parse($('ledgerstr').textContent),OFF=S.off||0,adj=function(p){return p==null?p:Math.max(0,Math.round((+p+OFF)*10)/10);};\ntry{led=JSON.parse($('ledgerdata').textContent);}catch(e){}\nfunction f(t,o){return String(t).replace(/\\{(\\w+)\\}/g,function(_,k){return o[k]!=null?o[k]:'';});}\nfunction el(t,x,c){var e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e;}\nfunction parts(iso){if(!iso)return null;var d=new Date(iso);if(isNaN(d))return null;var m=/([+-])(\\d\\d):(\\d\\d)$/.exec(iso);\nvar off=m?(m[1]=='-'?-1:1)*(+m[2]*60+ +m[3]):0,w=new Date(d.getTime()+off*60000),p=n=>String(n).padStart(2,'0');\nreturn {wd:S.wd[(w.getUTCDay()+6)%7],t:p(w.getUTCMonth()+1)+'-'+p(w.getUTCDate())+' '+p(w.getUTCHours())+':'+p(w.getUTCMinutes()),\nhm:p(w.getUTCHours())+':'+p(w.getUTCMinutes()),date:RD(w,S.dl),z:m?'UTC'+m[1]+(+m[2])+(+m[3]?':'+m[3]:''):'UTC'};}\nfunction render(L){var box=$('ledger');box.textContent='';if(!L){box.appendChild(el('div',S.none,'info'));return;}\nvar a=parts(L.asOf),at=a?a.t+(S.showz?' ('+a.z+')':''):'?',r=parts(L.resetsAt);\nif(L.status!=='ok'){var w=el('div',null,'warn'),lg=L.lastGood,lp=lg&&parts(lg.asOf);w.appendChild(el('b',S.unavailable));\nw.appendChild(document.createTextNode(' · '+f(S.tried,{t:at})+(L.error&&!S.privacy?' · '+f(S.reason,{e:L.error}):'')+' · '+\n(lg&&lg.weeklyPercentUsed!=null?f(S.last_good,{p:adj(lg.weeklyPercentUsed),t:lp?lp.t:'?'}):S.no_last)+' · '+S.reset_unknown));box.appendChild(w);}\nelse{var i=el('div',null,'info');i.appendChild(el('b',f(S.now,{p:adj(L.weeklyPercentUsed)})));if(S.otag)i.appendChild(el('span',' '+S.otag,'otag'));\ni.appendChild(document.createTextNode(' · '+(r?f(S.reset,{wd:r.wd,hm:r.hm,date:r.date,z:r.z}):S.reset_unknown)+' · '+f(S.read_at,{t:at})));box.appendChild(i);}\nvar bs=el('div',null,'badges');\nif(L.spike&&L.spike.flag){var s=parts(L.spike.since);bs.appendChild(el('span',f(S.spike,{p:L.spike.points,t:s?s.t:'?'}),'badge'));}\nif(L.overBudget&&L.overBudget.flag)bs.appendChild(el('span',f(S.budget,{p:adj(L.weeklyPercentUsed),th:L.overBudget.threshold}),'badge'));\nif(L.status!=='ok'&&L.consecutiveFailures)bs.appendChild(el('span',f(S.fails,{n:L.consecutiveFailures}),'badge note'));\nvar age=a?(Date.now()-new Date(L.asOf).getTime())/3600000:null;\nif(age!=null&&age>(L.staleAfterHours||6))bs.appendChild(el('span',f(S.stale,{h:Math.floor(age)}),'badge note'));\nif(bs.children.length)box.appendChild(bs);}\nrender(led);\nwindow.usageLedgerOffset=function(o){OFF=o;S.otag=o?'('+(o>0?'+':'\\u2212')+Math.abs(o)+')':'';render(led);};\nvar nb=$('notifybtn'),KEY='usage.alertsSeen';\nfunction seen(){try{return JSON.parse(localStorage.getItem(KEY)||'[]');}catch(e){return [];}}\nfunction fire(L){if(!L||!L.alerts||!('Notification' in window)||Notification.permission!=='granted')return;\nvar s=seen(),ch=false;L.alerts.forEach(function(x){if(s.indexOf(x.id)>=0)return;try{new Notification(x.title,{body:x.message,tag:x.id});}catch(e){}s.push(x.id);ch=true;});\nif(ch){try{localStorage.setItem(KEY,JSON.stringify(s.slice(-60)));}catch(e){}}}\nfunction poll(){fetch('/api/ledger',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(L=>{if(L){led=L;render(L);fire(L);}}).catch(()=>{});}\nif(served){if('Notification' in window&&Notification.permission==='default'){nb.hidden=false;\nnb.onclick=function(){Notification.requestPermission().then(function(p){nb.hidden=(p!=='default');if(p==='granted')fire(led);});};}\nfire(led);poll();setInterval(poll,180000);}})();\n"
+LEDGER_JS = "(function(){var $=id=>document.getElementById(id),served=/^https?:$/.test(location.protocol),led=null,S=JSON.parse($('ledgerstr').textContent),OFF=S.off||0,adj=function(p){return p==null?p:Math.max(0,Math.round((+p+OFF)*10)/10);};\ntry{led=JSON.parse($('ledgerdata').textContent);}catch(e){}\nfunction f(t,o){return String(t).replace(/\\{(\\w+)\\}/g,function(_,k){return o[k]!=null?o[k]:'';});}\nfunction el(t,x,c){var e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e;}\nfunction parts(iso){if(!iso)return null;var d=new Date(iso);if(isNaN(d))return null;var m=/([+-])(\\d\\d):(\\d\\d)$/.exec(iso);\nvar off=m?(m[1]=='-'?-1:1)*(+m[2]*60+ +m[3]):0,w=new Date(d.getTime()+off*60000),p=n=>String(n).padStart(2,'0');\nreturn {wd:S.wd[(w.getUTCDay()+6)%7],t:p(w.getUTCMonth()+1)+'-'+p(w.getUTCDate())+' '+p(w.getUTCHours())+':'+p(w.getUTCMinutes()),\nhm:p(w.getUTCHours())+':'+p(w.getUTCMinutes()),date:RD(w,S.dl),z:m?'UTC'+m[1]+(+m[2])+(+m[3]?':'+m[3]:''):'UTC'};}\nfunction render(L){var box=$('ledger');box.textContent='';if(!L){box.appendChild(el('div',S.none,'info'));return;}\nvar a=parts(L.asOf),at=a?a.t+(S.showz?' ('+a.z+')':''):'?',r=parts(L.resetsAt);\nif(L.status!=='ok'){var w=el('div',null,'warn'),lg=L.lastGood,lp=lg&&parts(lg.asOf);w.appendChild(el('b',S.unavailable));\nw.appendChild(document.createTextNode(' · '+f(S.tried,{t:at})+(L.error&&!S.privacy?' · '+f(S.reason,{e:L.error}):'')+' · '+\n(lg&&lg.weeklyPercentUsed!=null?f(S.last_good,{p:adj(lg.weeklyPercentUsed),t:lp?lp.t:'?'}):S.no_last)+' · '+S.reset_unknown));box.appendChild(w);}\nelse{var i=el('div',null,'info');i.appendChild(el('b',f(S.now,{p:adj(L.weeklyPercentUsed)})));if(S.otag)i.appendChild(el('span',' '+S.otag,'otag'));\ni.appendChild(document.createTextNode(' · '+(r?f(S.reset,{wd:r.wd,hm:r.hm,date:r.date,z:r.z}):S.reset_unknown)+' · '+f(S.read_at,{t:at})));box.appendChild(i);}\nvar bs=el('div',null,'badges');\nif(L.spike&&L.spike.flag){var s=parts(L.spike.since);bs.appendChild(el('span',f(S.spike,{p:L.spike.points,t:s?s.t:'?'}),'badge'));}\nif(L.overBudget&&L.overBudget.flag)bs.appendChild(el('span',f(S.budget,{p:adj(L.weeklyPercentUsed),th:L.overBudget.threshold}),'badge'));\nif(L.status!=='ok'&&L.consecutiveFailures)bs.appendChild(el('span',f(S.fails,{n:L.consecutiveFailures}),'badge note'));\nvar age=a?(Date.now()-new Date(L.asOf).getTime())/3600000:null;\nif(age!=null&&age>(L.staleAfterHours||6))bs.appendChild(el('span',f(S.stale,{h:Math.floor(age)}),'badge note'));\nif(bs.children.length)box.appendChild(bs);}\nrender(led);\nwindow.usageLedgerOffset=function(o){OFF=o;S.otag=o?'('+(o>0?'+':'\\u2212')+Math.abs(o)+')':'';render(led);};\nvar nb=$('notifybtn'),KEY='usage.alertsSeen';\nfunction seen(){try{return JSON.parse(localStorage.getItem(KEY)||'[]');}catch(e){return [];}}\nfunction fire(L){if(!L||!L.alerts||!('Notification' in window)||Notification.permission!=='granted')return;\nvar s=seen(),ch=false;L.alerts.forEach(function(x){if(s.indexOf(x.id)>=0)return;try{new Notification(x.title,{body:x.message,tag:x.id});}catch(e){}s.push(x.id);ch=true;});\nif(ch){try{localStorage.setItem(KEY,JSON.stringify(s.slice(-60)));}catch(e){}}}\nfunction poll(){fetch('/api/ledger',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(L=>{if(L){led=L;render(L);fire(L);}}).catch(()=>{});}\nif(served){if('Notification' in window&&Notification.permission==='default'){nb.hidden=false;\nnb.onclick=function(){Notification.requestPermission().then(function(p){nb.hidden=(p!=='default');if(p==='granted')fire(led);});};}\nfire(led);poll();setInterval(poll,180000);}\nif(typeof window!=='undefined')window.usageLedgerRender=function(L){if(L){led=L;render(L);fire(L);}};})();\n"
 MANUAL_STR = {  # "Enter manually" form (POST /api/manual); shown only when served by usage_history.py serve
     "en": {"btn": "Enter manually", "pct": "Weekly %", "reset": "Next reset (optional)",
            "reset_ph": "Sat 09:00 / Oct 31, 09:00 / 2026-10-31 09:00", "save": "Save",
@@ -2328,9 +2570,12 @@ window.usageGaugeMode=function(m){mode=m;if(!served){try{localStorage.setItem(K,
 window.usageGaugePreview=function(off){if(!build())return;var v=Math.max(0,Math.round((M.raw+off)*10)/10),from=shown;shown=v;
 G.otag=off?'('+(off>0?'+':'\u2212')+Math.abs(off)+')':'';reset();
 if(RM||mode==='off'){draw(v,v);return;}sweep(from,v,450,function(){});};
-if(img&&M&&served&&window.MutationObserver){new MutationObserver(function(){var s=img.getAttribute('src')||'';
+function hookImg(){if(img&&M&&served&&window.MutationObserver&&!img._gaugeObs){img._gaugeObs=1;new MutationObserver(function(){var s=img.getAttribute('src')||'';
 if(/^data:/.test(s)||!/week-current\.png/.test(s))return;fetch(s.replace(/\.png(\?|$)/,'.json$1'),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;})
-.then(function(j){if(j&&j.col&&M){M.col=j.col;if(svg&&E.idle.style.display!=='none')idle(shown);}}).catch(function(){});}).observe(img,{attributes:true,attributeFilter:['src']});}
+.then(function(j){if(j&&j.col&&M){M.col=j.col;if(svg&&E.idle.style.display!=='none')idle(shown);}}).catch(function(){});}).observe(img,{attributes:true,attributeFilter:['src']});}}
+window.usageGaugeUpdate=function(meta){cancelAnimationFrame(raf);if(svg&&svg.parentNode)svg.parentNode.removeChild(svg);svg=null;E={};
+img=document.querySelector("#p-wk img[data-f='week-current.png']");M=meta||null;shown=M?M.pct:0;hookImg();if(img&&M&&M.ring)play();};
+hookImg();
 if(mq&&mq.addEventListener)mq.addEventListener('change',function(e){RM=e.matches;play();});
 play();})();"""
 GAUGE_CSS = (".gwrap{position:relative} .gsvg{position:absolute;left:1px;top:1px;width:100%;height:auto;pointer-events:none;transition:opacity .35s}"
@@ -2370,9 +2615,9 @@ var S=D.s||{},MAX=D.max||8,uid=0,all=[];
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=String(x);return e;}
 function fmt(t,n){return String(t||'').replace('{n}',n);}
 function rk(f){var m=/^clock-(1d|[a-z0-9]+)(?:-(?:ot|os|sd))?(?:-auto)?(-[ap]m)?\.png$/.exec(f||'');return m?m[1]+(m[2]||''):null;}
-function setup(img){var fig=img.parentNode,w=el('div','ctwrap');fig.insertBefore(w,img);w.appendChild(img);
+function setup(img){if(img._ctInit)return;img._ctInit=1;var fig=img.parentNode,w=el('div','ctwrap');fig.insertBefore(w,img);w.appendChild(img);
 var layer=el('div','ctlayer'),tip=el('div','cttip');tip.id='cttip'+(++uid);tip.setAttribute('role','tooltip');tip.hidden=true;layer.setAttribute('role','group');
-w.appendChild(layer);w.appendChild(tip);var st={spots:[],btns:[],cur:[],pin:false,pt:'mouse',f:null},me={w:w,hide:hide,st:st};all.push(me);
+w.appendChild(layer);w.appendChild(tip);var st={spots:[],btns:[],cur:[],pin:false,pt:'mouse',f:null,src:null},me={w:w,hide:hide,st:st};all.push(me);
 function box(){return {x:img.clientLeft,y:img.clientTop,w:img.clientWidth,h:img.clientHeight};}
 function hide(){tip.hidden=true;st.pin=false;st.cur.forEach(function(i){var b=st.btns[i];if(b){b.classList.remove('on');b.removeAttribute('aria-describedby');}});st.cur=[];w.classList.remove('ctpin');}
 function build(j){hide();layer.textContent='';st.spots=(j&&j.spots)||[];st.btns=st.spots.map(function(s,i){var b=el('button','ctspot');b.type='button';
@@ -2384,10 +2629,11 @@ b.onkeydown=function(e){var k=e.key,n=st.btns.length,to=null;if(k==='ArrowRight'
 else if(k==='Home')to=0;else if(k==='End')to=n-1;else if(k==='Enter'||k===' '){e.preventDefault();if(st.pin)hide();else show([i],true);return;}
 else if(k==='Escape'){if(!tip.hidden){e.preventDefault();hide();}return;}if(to!=null){e.preventDefault();st.btns.forEach(function(x,j){x.tabIndex=j===to?0:-1;});hide();st.btns[to].focus();}};
 layer.appendChild(b);return b;});layer.hidden=!st.spots.length;}
-function load(){var f=img.dataset.f||'',k=rk(f),src=img.getAttribute('src')||'';if(f===st.f)return;st.f=f;
-if(D.spots&&D.spots[k]){build(D.spots[k]);return;}if(!k||/^data:/.test(src)){build(null);return;}
+function load(force){var f=img.dataset.f||'',k=rk(f),src=img.getAttribute('src')||'';if(!force&&f===st.f&&src===st.src)return;st.f=f;st.src=src;
+if(!force&&D.spots&&D.spots[k]&&!/\?v=/.test(src)){build(D.spots[k]);return;}if(!k||/^data:/.test(src)){build(null);return;}
 build(null);fetch(src.replace(/\.png(\?|$)/,'.json$1'),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;})
-.then(function(j){if(img.dataset.f===f)build(j);}).catch(function(){});}
+.then(function(j){if(img.dataset.f===f&&img.getAttribute('src')===src)build(j);}).catch(function(){});}
+me.reload=load;
 // nearest spot within r CSS px of the pointer; on a small (phone) dial, spots that overlap on screen are listed together
 function near(e,r){var b=img.getBoundingClientRect(),c=box(),px=e.clientX-b.left-c.x,py=e.clientY-b.top-c.y,best=-1,bd=r;
 var P=st.spots.map(function(s){return [s.x/100*c.w,s.y/100*c.h];});P.forEach(function(p,i){var d=Math.hypot(p[0]-px,p[1]-py);if(d<=bd){bd=d;best=i;}});
@@ -2421,7 +2667,8 @@ window.addEventListener('resize',function(){if(!tip.hidden)hide();});load();}
 window.addEventListener('scroll',function(){all.forEach(function(m){if(m.st.cur.length&&!m.st.pin)m.hide();});},{passive:true});
 document.addEventListener('click',function(e){all.forEach(function(m){if(m.st.cur.length&&!m.w.contains(e.target))m.hide();});});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')all.forEach(function(m){if(m.st.pin)m.hide();});});
-[].forEach.call(document.querySelectorAll('#p-clock img[data-f]'),setup);})();"""
+[].forEach.call(document.querySelectorAll('#p-clock img[data-f]'),setup);
+if(typeof window!=='undefined')window.usageClockTipSync=function(force){[].forEach.call(document.querySelectorAll('#p-clock img[data-f]'),setup);all.forEach(function(m){if(m.reload)m.reload(force);});};})();"""
 
 
 def clocktip_css(card, tx, dim):
@@ -2435,8 +2682,10 @@ def clocktip_css(card, tx, dim):
             " .cttip .ctt>span{white-space:nowrap} .cttip .ctnote{white-space:pre-wrap;overflow-wrap:anywhere} .cttip .ctmore{margin-top:4px;font-weight:700}")
 PALETTE_JS = r"""(function(){var $=function(i){return document.getElementById(i);},P=JSON.parse($('paldata').textContent),KEY='usage.palette',PKEY='usage.patterns',pchk=$('patchk'),CK={r:'usage.clockRange',l:'usage.clockLayout',f:'usage.clockFill',d:'usage.clockDial'},D={r:'wk',l:'ov',f:'t',d:'24'},
 served=/^https?:$/.test(location.protocol),btn=$('palbtn'),msg=$('palmsg'),V=P.light?'light':'dark',cur=P.base,pat=!!P.pat,CR={r:'wk',l:'ov',f:'t',d:'24'},seq=0,
-TKN=(document.querySelector('meta[name="usage-token"]')||{}).content||'',clk=$('clkimg'),clk1=$('clk1img'),
-imgs=[].slice.call(document.querySelectorAll('img[data-f]'));imgs.forEach(function(i){i.dataset.orig=i.getAttribute('src');i.dataset.f0=i.dataset.f;});
+TKN=(document.querySelector('meta[name="usage-token"]')||{}).content||'',clk=null,clk1=null,imgs=[];
+function syncImgs(){clk=$('clkimg');clk1=$('clk1img');imgs=[].slice.call(document.querySelectorAll('img[data-f]'));
+imgs.forEach(function(i){if(!i.dataset.f0){i.dataset.orig=i.getAttribute('src');i.dataset.f0=i.dataset.f;}});}
+syncImgs();
 function rgb(h){h=String(h).replace('#','');if(h.length==3)h=h.replace(/./g,'$&$&');return [0,2,4].map(function(i){return parseInt(h.substr(i,2),16)||0;});}
 function mix(a,b,t){var x=rgb(a),y=rgb(b);return '#'+x.map(function(v,i){return ('0'+Math.round(v+(y[i]-v)*t).toString(16)).slice(-2);}).join('');}
 function lum(h){var c=rgb(h).map(function(v){v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);});return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2];}
@@ -2459,7 +2708,7 @@ return cr<1.6&&(dh<40||Math.min(x[1],y[1])<0.2);}
 function cshow(n){if(!cpk)return;cpk.hidden=!isC(n);if(ccu)ccu.value=CC.under.toLowerCase();if(cco)cco.value=CC.over.toLowerCase();
 if(cch)cch.hidden=!similar(CC.under,CC.over);var o=$('po-custom');if(o){var d=o.querySelectorAll('.dot');if(d.length>1){d[0].style.background=CC.over;d[1].style.background=CC.under;}}}
 try{var sc=JSON.parse(localStorage.getItem(CCK)||'null');if(sc&&hx(sc.under)&&hx(sc.over))CC={under:sc.under.toUpperCase(),over:sc.over.toUpperCase()};}catch(e){}
-function src(i,k,r,v){var f=fileOf(i,r);return (k===P.default&&f===i.dataset.f0)?i.dataset.orig:'pal/'+k+'/'+f+(v?'?v='+encodeURIComponent(v):'');}
+function src(i,k,r,v){var f=fileOf(i,r),vv=v||P.gen;return (k===P.default&&f===i.dataset.f0)?i.dataset.orig:'pal/'+k+'/'+f+(vv?'?v='+encodeURIComponent(vv):'');}
 function pre(u){return new Promise(function(res){var im=new Image();im.onload=function(){(im.decode?im.decode():Promise.resolve()).then(function(){res(true);},function(){res(true);});};
 im.onerror=function(){res(false);};im.src=u;});}
 function say(t,spin){msg.textContent='';if(spin){var e=document.createElement('span');e.className='spin';msg.appendChild(e);}if(t)msg.appendChild(document.createTextNode(t));}
@@ -2518,7 +2767,13 @@ cshow(cur);function cpick(){if(!hx(ccu.value)||!hx(cco.value))return;CC={under:c
 try{localStorage.setItem(CCK,JSON.stringify(CC));}catch(e){}cshow(ckey());go(ckey(),CR,true,pat);}
 if(ccu&&cco){ccu.onchange=cco.onchange=cpick;ccu.oninput=cco.oninput=function(){if(cch)cch.hidden=!similar(ccu.value,cco.value);};if(!served)ccu.disabled=cco.disabled=true;}
 window.usagePalette=function(v,save){go(v,CR,save,pat);};window.usagePatterns=function(on,save){go(cur,CR,save,on);};window.usageClockRange=function(v,save){go(cur,with_('r',v),save,pat);};
-window.usageClockLayout=function(v,save){go(cur,with_('l',v),save,pat);};window.usageClockFill=function(v,save){go(cur,with_('f',v),save,pat);};window.usageClockDial=function(v,save){go(cur,with_('d',v),save,pat);};})();"""
+window.usageClockLayout=function(v,save){go(cur,with_('l',v),save,pat);};window.usageClockFill=function(v,save){go(cur,with_('f',v),save,pat);};window.usageClockDial=function(v,save){go(cur,with_('d',v),save,pat);};
+window.usagePaletteSync=function(newGen){if(newGen)P.gen=newGen;syncImgs();};
+window.usagePaletteState=function(){return {isDefaultPal:key(cur,pat)===P.default,isDefaultClock:same(CR,D)};};
+window.usageClockSubSync=function(subs){if(subs)SUBS=subs;if(SUB&&subs)SUB.dataset.s=JSON.stringify(subs);sub(CR);};
+window.usagePaletteRefresh=function(newGen){if(newGen)P.gen=newGen;var hadClk=!!clk;syncImgs();
+if(!hadClk&&clk){try{Object.keys(CK).forEach(function(k){CR[k]=localStorage.getItem(CK[k])||D[k];});}catch(e){}}
+if(key(cur,pat)!==P.default||!same(CR,D))go(cur,CR,false,pat);};})();"""
 
 
 # "Check for updates": asks the local server (POST /api/update/check); when GitHub has a newer version
@@ -2563,6 +2818,176 @@ nb.disabled=gb.disabled=cb.disabled=true;
 post('/api/update/rollback').then(j=>{if(!j.ok){nb.disabled=gb.disabled=cb.disabled=false;
 say(j.error==='busy'?S.busy:f(S.back_failed,{e:S.privacy?'':((S.back_states||{})[j.error]||j.error||'')}));return;}
 wait(j.boot,S.back_running);}).catch(()=>{nb.disabled=gb.disabled=cb.disabled=false;say(S.back_failed.replace('{e}',''));});};})();"""
+
+
+# Background startup / manual-refresh poller: polls /api/status, swaps each section's PNG(s) after preloading once
+# its section version advances, updates non-image text via /api/page-data when the round finishes (no reload, no
+# overlay animation, preserves tabs/scroll/event bindings), slows polling after 5 min instead of failing, and stops
+# cleanly on ready, error, network/HTTP failure, or file://.
+STARTUP_POLL_JS = (
+    "(function(){"
+    "if(!/^https?:$/.test(location.protocol))return;"
+    "var el=document.getElementById('chartstatus'),se=document.getElementById('chartstr');"
+    "if(!el||!se)return;"
+    "var W=typeof window!=='undefined'?window:{};"
+    "var $=function(i){return document.getElementById(i);};"
+    "var S=JSON.parse(se.textContent||'{}'),waiting=el.dataset.pending==='1',timer=null,stopped=false,t0=Date.now();"
+    "var seen={},seenRound=0,targetRound=0,secSeq={},pendingOps=[],refreshCb=null;"
+    "function stop(){stopped=true;if(timer!=null){clearTimeout(timer);timer=null;}}"
+    "function fail(msg){stop();el.textContent=msg||S.failed||'';el.hidden=!el.textContent;}"
+    "function updLast(s,f){var le=$('last');if(le&&f){le.textContent=s||f;le.title=f;}}"
+    "function track(p){pendingOps.push(p);var clr=function(){var i=pendingOps.indexOf(p);if(i>=0)pendingOps.splice(i,1);};p.then(clr,clr);return p;}"
+    "function pre(u){if(typeof Image==='undefined')return Promise.resolve(true);"
+    "return new Promise(function(res){var im=new Image();im.onload=function(){if(im.decode)im.decode().then(function(){res(true);},function(){res(true);});else res(true);};im.onerror=function(){res(false);};im.src=u;});}"
+    "function mk(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=String(x);return e;}"
+    "function putRect(e,r){if(!r)return;e.style.left=r[0]+'%';e.style.top=r[1]+'%';e.style.width=r[2]+'%';e.style.height=r[3]+'%';}"
+    "function mkHot(go,r,lbl,on,cls){var b=mk('button',cls||'hot');b.type='button';b.setAttribute('data-go',go);"
+    "b.setAttribute('aria-pressed',on?'true':'false');b.setAttribute('aria-label',String(lbl||''));b.setAttribute('title',String(lbl||''));putRect(b,r);return b;}"
+    "function buildWeek(sec,meta,ver){"
+    "var H=S.wkhot||{};var q='?v='+encodeURIComponent(ver);"
+    "var curW=null,W0=sec.querySelectorAll?sec.querySelectorAll('[data-wv]'):[];"
+    "var selMap={},scrollMap={};"
+    "for(var i=0;i<W0.length;i++){var w=W0[i],wv=w.getAttribute('data-wv');if(!w.hidden)curW=wv;"
+    "var sp=w.querySelector?w.querySelector('[data-i][aria-pressed=\"true\"]'):null;if(sp)selMap[wv]=+sp.getAttribute('data-i');"
+    "var hs=w.querySelector?w.querySelector('.hscroll'):null;if(hs)scrollMap[wv]=hs.scrollTop;}"
+    "sec.textContent='';"
+    "var inc=(meta&&meta.inc)||{};sec.setAttribute('data-inc',JSON.stringify({rich:!!inc.rich,hours:inc.hours}));"
+    "var have=!!(meta&&meta.have_inc),haveNew=!!(meta&&meta.have_new);"
+    "var w0=mk('div','gwrap');w0.setAttribute('data-wv','week');"
+    "var im0=mk('img');im0.alt='';im0.setAttribute('data-f','week-current.png');im0.src='week-current.png'+q;w0.appendChild(im0);"
+    "if(have&&H.tabs){w0.appendChild(mkHot('week',H.tabs.week,H.tab_week,true));w0.appendChild(mkHot('inc',H.tabs.daily,H.tab_daily,false));}"
+    "sec.appendChild(w0);"
+    "if(have){"
+    "var defs=[['daily','week-daily.png',0],['hourly','week-hourly.png',0],['daily-new','week-daily-new.png',1],['hourly-new','week-hourly-new.png',1]];"
+    "for(var di=0;di<defs.length;di++){var df=defs[di],vn=df[0],fn=df[1],isN=df[2];if(isN&&!haveNew)continue;"
+    "var wg=mk('div','gwrap');wg.setAttribute('data-wv',vn);wg.hidden=true;"
+    "var wim=mk('img');wim.alt='';wim.loading='lazy';wim.setAttribute('data-f',fn);wim.src=fn+q;wg.appendChild(wim);"
+    "var sel=meta&&meta.sel&&meta.sel[vn];"
+    "if(sel&&sel.cols&&sel.rows&&sel.cols.length===sel.rows.length){"
+    "var i0=+sel.i,s0=mk('img','ssprite');s0.alt='';s0.hidden=true;s0.setAttribute('data-sel',String(i0));wg.appendChild(s0);"
+    "var s1=mk('img','ssprite');s1.alt='';s1.hidden=true;wg.appendChild(s1);var s2=mk('img','ssprite');s2.alt='';s2.hidden=true;wg.appendChild(s2);"
+    "var pend=sel.pending||[];"
+    "for(var ci=0;ci<sel.cols.length;ci++){if(pend.indexOf(ci)>=0)continue;var dc=mk('div','dsel dcol');dc.setAttribute('data-i',String(ci));dc.setAttribute('aria-hidden','true');putRect(dc,sel.cols[ci]);"
+    "if(sel.clips&&sel.clips[ci]&&sel.clips[ci].join(',')!==sel.cols[ci].join(','))dc.setAttribute('data-clip',sel.clips[ci].join(','));wg.appendChild(dc);}"
+    "var ordRows=sel.rows.map(function(r,idx){return [idx,r];}).filter(function(x){return !!x[1];}).sort(function(a,b){return (a[1][1]||0)-(b[1][1]||0);});"
+    "var lblFn=vn.split('-')[0]==='daily'?function(k){return String(H.day_fmt||'Day {d}').replace(/\\{d\\}|\\{day\\}/g,String(k+1));}:function(k){return (sel.labels||[])[k]||'';};"
+    "if(sel.strip){var bx=sel.strip.box,hsd=mk('div','hscroll');hsd.style.left=bx[0]+'%';hsd.style.top=bx[1]+'%';hsd.style.width='calc('+bx[2]+'% + 16px)';hsd.style.height=bx[3]+'%';"
+    "var hst=mk('div','hstrip'),rfn=isN?'week-hourly-new-rows.png':'week-hourly-rows.png',him=mk('img','hrows');him.alt='';him.loading='lazy';him.setAttribute('data-f',rfn);him.src=rfn+q;hst.appendChild(him);"
+    "for(var ri=0;ri<ordRows.length;ri++){var rk=ordRows[ri][0],rr=ordRows[ri][1],rb=mk('button','dsel hrow');rb.type='button';rb.setAttribute('data-i',String(rk));"
+    "rb.setAttribute('aria-pressed',rk===i0?'true':'false');rb.setAttribute('aria-label',String(lblFn(rk)));putRect(rb,rr);if(rb.style.setProperty&&sel.strip.colors)rb.style.setProperty('--c',sel.strip.colors[rk]);hst.appendChild(rb);}"
+    "hsd.appendChild(hst);wg.appendChild(hsd);}else{"
+    "for(var ri=0;ri<ordRows.length;ri++){var rk=ordRows[ri][0],rr=ordRows[ri][1],db=mk('button','dsel dcard');db.type='button';db.setAttribute('data-i',String(rk));"
+    "db.setAttribute('aria-pressed',rk===i0?'true':'false');db.setAttribute('aria-label',String(lblFn(rk)));putRect(db,rr);wg.appendChild(db);}}}"
+    "var unit=vn.split('-')[0];"
+    "if(H.tabs){wg.appendChild(mkHot('week',H.tabs.week,H.tab_week,false));wg.appendChild(mkHot('inc',H.tabs.daily,H.tab_daily,true));}"
+    "if(H.units){wg.appendChild(mkHot('daily',H.units.day,H.unit_day,unit==='daily'));wg.appendChild(mkHot('hourly',H.units.hour,H.unit_hour,unit==='hourly'));}"
+    "if(haveNew&&H.order)wg.appendChild(mkHot('order',H.order,H.order_new,!!isN,'hot ord'));"
+    "sec.appendChild(wg);}}"
+    "if(W.usageWkSync)W.usageWkSync(curW);if(W.usageSelSync)W.usageSelSync(selMap,scrollMap);"
+    "if(W.usageGaugeUpdate)W.usageGaugeUpdate(meta);if(W.usagePaletteSync)W.usagePaletteSync();"
+    "}"
+    "function applySection(k,ver){"
+    "var sec=$('p-'+k);if(!sec||!document.createElement)return Promise.resolve();"
+    "var ps=W.usagePaletteState?W.usagePaletteState():{isDefaultPal:true,isDefaultClock:true};"
+    "var isPending=!!(sec.querySelector&&sec.querySelector('.chart-pending'));"
+    "if(!ps.isDefaultPal&&!isPending)return Promise.resolve();"
+    "if(k==='clock'&&!ps.isDefaultClock&&!isPending)return Promise.resolve();"
+    "var my=secSeq[k]=(secSeq[k]||0)+1,q='?v='+encodeURIComponent(ver);"
+    "if(k==='wk'){"
+    "return track(fetch('week-current.json'+q,{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(meta){"
+    "if(secSeq[k]!==my)return;"
+    "if(!meta){sec.textContent='';var w=mk('div','warn',S.week_empty||'');sec.appendChild(w);if(W.usageGaugeUpdate)W.usageGaugeUpdate(null);if(W.usagePaletteSync)W.usagePaletteSync();return;}"
+    "var urls=['week-current.png'+q],W0=sec.querySelectorAll?sec.querySelectorAll('[data-wv]'):[];"
+    "for(var i=0;i<W0.length;i++){if(!W0[i].hidden){var v=W0[i].getAttribute('data-wv');if(v&&v!=='week'){urls.push('week-'+v+'.png'+q);if(v.indexOf('hourly')===0&&meta.sel&&meta.sel[v]&&meta.sel[v].strip)urls.push((v==='hourly-new'?'week-hourly-new-rows.png':'week-hourly-rows.png')+q);}break;}}"
+    "return Promise.all(urls.map(pre)).then(function(oks){if(secSeq[k]!==my||oks.indexOf(false)>=0)return;buildWeek(sec,meta,ver);});"
+    "}).catch(function(){}));"
+    "}"
+    "if(k==='clock'){"
+    "var u1='clock-1d.png'+q,u2='clock-wk-ot.png'+q;"
+    "return track(Promise.all([pre(u1),pre(u2)]).then(function(oks){"
+    "if(secSeq[k]!==my||oks.indexOf(false)>=0)return;"
+    "var c1=$('clk1img'),c2=$('clkimg');"
+    "if(c1&&c2){c1.src=u1;c1.dataset.orig=u1;c2.src=u2;c2.dataset.orig=u2;}"
+    "else{var cb=sec.querySelector?sec.querySelector('.clkbar'):null;if(cb)cb.hidden=false;"
+    "var box=sec.querySelector?sec.querySelector('.clocks'):null;if(box){box.textContent='';"
+    "var f1=mk('figure'),i1=mk('img');i1.alt='';i1.id='clk1img';i1.setAttribute('data-f','clock-1d.png');i1.src=u1;f1.appendChild(i1);"
+    "var f2=mk('figure'),i2=mk('img');i2.alt='';i2.id='clkimg';i2.setAttribute('data-f','clock-wk-ot.png');i2.src=u2;f2.appendChild(i2);"
+    "box.appendChild(f1);box.appendChild(f2);}}"
+    "if(W.usagePaletteSync)W.usagePaletteSync();if(W.usageClockTipSync)W.usageClockTipSync(true);"
+    "}).catch(function(){}));"
+    "}"
+    "var fn='history-'+k+'.png',u=fn+q;"
+    "return track(pre(u).then(function(ok){"
+    "if(secSeq[k]!==my||!ok)return;"
+    "var im=sec.querySelector?sec.querySelector(\"img[data-f='\"+fn+\"']\"):null;"
+    "if(im){im.src=u;im.dataset.orig=u;}"
+    "else{var ph=sec.querySelector?sec.querySelector('.chart-pending'):null;im=mk('img');im.alt='';im.setAttribute('data-f',fn);im.src=u;"
+    "if(ph&&ph.parentNode)ph.parentNode.replaceChild(im,ph);else sec.insertBefore(im,sec.firstChild);}"
+    "if(W.usagePaletteSync)W.usagePaletteSync();"
+    "}).catch(function(){}));"
+    "}"
+    "function refreshPageData(){"
+    "if(!document.createElement)return Promise.resolve();"
+    "return fetch('/api/page-data',{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){"
+    "if(!d||!d.ok)return;"
+    "updLast(d.last_update_short||d.last_update,d.last_update);"
+    "if(W.usageClockSubSync&&d.clock_subs)W.usageClockSubSync(d.clock_subs);"
+    "if(W.usageLedgerRender&&d.ledger)W.usageLedgerRender(d.ledger);"
+    "var R=d.ranges||{};Object.keys(R).forEach(function(k){"
+    "var sec=$('p-'+k),r=R[k];if(!sec||!r)return;"
+    "var wn=sec.querySelector?sec.querySelector('.warn'):null;"
+    "if(r.warn){if(!wn){wn=mk('div','warn');sec.insertBefore(wn,sec.firstChild);}wn.textContent=r.warn;}"
+    "else if(wn&&wn.parentNode){wn.parentNode.removeChild(wn);}"
+    "var tbls=sec.querySelectorAll?[].slice.call(sec.querySelectorAll('.tables table')):[];"
+    "if(tbls.length>=2){"
+    "var t0=tbls[0],trs0=t0.querySelectorAll?[].slice.call(t0.querySelectorAll('tr')):[];"
+    "var b0=(trs0[0]&&trs0[0].parentNode)||t0;"
+    "for(var i=trs0.length-1;i>=1;i--)trs0[i].parentNode.removeChild(trs0[i]);"
+    "if(r.weeks&&r.weeks.length){r.weeks.forEach(function(w){var tr=mk('tr');"
+    "for(var c=0;c<5;c++){var td=mk('td',c===2?(w[5]?'over':'under'):null,w[c]);tr.appendChild(td);}b0.appendChild(tr);});}"
+    "else{var tr=mk('tr'),td=mk('td',null,r.empty||'');td.colSpan=5;tr.appendChild(td);b0.appendChild(tr);}"
+    "var t1=tbls[1],trs1=t1.querySelectorAll?[].slice.call(t1.querySelectorAll('tr')):[];"
+    "var b1=(trs1[0]&&trs1[0].parentNode)||t1;"
+    "for(var i=trs1.length-1;i>=1;i--)trs1[i].parentNode.removeChild(trs1[i]);"
+    "if(r.spend&&r.spend.length){r.spend.forEach(function(s){var tr=mk('tr');tr.appendChild(mk('td',null,s[0]));tr.appendChild(mk('td',null,s[1]));b1.appendChild(tr);});}"
+    "else{var tr=mk('tr'),td=mk('td',null,r.no_spend||'');td.colSpan=2;tr.appendChild(td);b1.appendChild(tr);}"
+    "}});}).catch(function(){});}"
+    "function step(){"
+    "if(stopped)return;"
+    "fetch('/api/status',{cache:'no-store'})"
+    ".then(function(r){return r.ok?r.json():null;})"
+    ".then(function(j){"
+    "if(stopped)return;"
+    "if(!j||!j.ok){if(waiting){fail(S.failed);if(refreshCb&&refreshCb.onError){var cb=refreshCb;refreshCb=null;cb.onError(S.failed);}}else stop();return;}"
+    "if(j.last_update)updLast(j.last_update_short||j.last_update,j.last_update);"
+    "if(refreshCb&&refreshCb.onPhase)refreshCb.onPhase(j.phase);"
+    "if(j.charts_state==='error'){fail(S.failed);if(refreshCb&&refreshCb.onError){var cb=refreshCb;refreshCb=null;cb.onError(j.round_error||S.failed);}return;}"
+    "var secs=j.sections||{},keys=Object.keys(secs),anyNew=false;"
+    "if(!waiting&&!targetRound&&j.charts_ready===true&&j.charts_state!=='drawing'&&!j.pending_round&&(!S.gen||!j.gen||S.gen===j.gen)){"
+    "for(var i=0;i<keys.length;i++)if(secs[keys[i]])seen[keys[i]]=secs[keys[i]];"
+    "seenRound=j.completed_round||seenRound;stop();return;}"
+    "for(var i=0;i<keys.length;i++){var k=keys[i],v=secs[k];if(v&&v!==seen[k]){anyNew=true;seen[k]=v;applySection(k,v);}}"
+    "if(refreshCb&&j.round_state==='error'&&!j.pending_round&&(j.round||0)>=targetRound){"
+    "stop();el.textContent='';el.hidden=true;el.dataset.pending='0';var ecb=refreshCb;refreshCb=null;ecb.onError(j.round_error||S.failed);return;}"
+    "var busy=(j.charts_state==='drawing'||j.charts_ready===false||j.round_state==='reading'||j.round_state==='drawing'||!!j.pending_round||(targetRound>0&&(j.completed_round||0)<targetRound));"
+    "if(!busy&&j.charts_ready===true){"
+    "stop();el.textContent='';el.hidden=true;el.dataset.pending='0';"
+    "var needData=waiting||targetRound>0||anyNew||(j.completed_round&&j.completed_round>seenRound)||(S.gen&&j.gen&&S.gen!==j.gen);"
+    "seenRound=j.completed_round||seenRound;var doneCb=refreshCb;refreshCb=null;"
+    "var fin=function(){if(W.usagePaletteRefresh)W.usagePaletteRefresh(j.gen||'');if(doneCb&&doneCb.onDone)doneCb.onDone();};"
+    "if(needData)Promise.all([Promise.all(pendingOps.slice()),refreshPageData()]).then(fin,fin);else fin();"
+    "return;}"
+    "waiting=true;el.textContent=S.updating||'';el.hidden=!el.textContent;"
+    "var delay=(Date.now()-t0>300000)?5000:1500;"
+    "timer=setTimeout(step,delay);"
+    "}).catch(function(){if(stopped)return;if(waiting){fail(S.failed);if(refreshCb&&refreshCb.onError){var cb=refreshCb;refreshCb=null;cb.onError(S.failed);}}else stop();});"
+    "}"
+    "W.usageStartPoll=function(opts){opts=opts||{};if(timer!=null){clearTimeout(timer);timer=null;}stopped=false;waiting=true;t0=Date.now();"
+    "if(opts.targetRound&&opts.targetRound>targetRound)targetRound=opts.targetRound;refreshCb=opts;"
+    "el.textContent=S.updating||'';el.hidden=!el.textContent;step();};"
+    "step();"
+    "})();"
+)
 
 def _theme_file(path):
     if not path:
@@ -2667,23 +3092,27 @@ WKVIEW_CSS = ("[data-wv] .hot{position:absolute;background:transparent;border:0;
               " [data-wv] .hot[aria-pressed=true]{cursor:default} [data-wv] .hot:hover:not([aria-pressed=true]){background:rgba(127,127,127,.12)}"
               " [data-wv] .hot:focus-visible{outline:2px solid var(--accent);outline-offset:1px}"
               " [data-wv] .hot.ord[aria-pressed=true]{cursor:pointer} [data-wv] .hot.ord[aria-pressed=true]:hover{background:rgba(127,127,127,.12)}")
-WKVIEW_JS = r"""(function(){var sec=document.getElementById('p-wk');if(!sec)return;var W=[].slice.call(sec.querySelectorAll('[data-wv]'));if(W.length<2)return;
-var D={};try{D=JSON.parse(sec.getAttribute('data-inc')||'{}')||{};}catch(e){}var UK='usage.incUnit',TK='usage.wkTab',OK='usage.listOrder',OH='usage.listOrder.hourly';  // each unit keeps its own order: per day = OK (the original key), per hour = OH
-function has(v){return W.some(function(w){return w.getAttribute('data-wv')===v;});}
-function unit(){var u=null;try{u=localStorage.getItem(UK);}catch(e){}return (u==='daily'||u==='hourly')&&has(u)?u:(D.rich&&has('hourly')?'hourly':'daily');}
+WKVIEW_JS = r"""(function(){var sec=document.getElementById('p-wk');if(!sec)return;
+var UK='usage.incUnit',TK='usage.wkTab',OK='usage.listOrder',OH='usage.listOrder.hourly';  // each unit keeps its own order: per day = OK (the original key), per hour = OH
+function views(){return [].slice.call(sec.querySelectorAll('[data-wv]'));}
+function inc(){try{return JSON.parse(sec.getAttribute('data-inc')||'{}')||{};}catch(e){return {};}}
+function has(v){return views().some(function(w){return w.getAttribute('data-wv')===v;});}
+function unit(){var u=null,D=inc();try{u=localStorage.getItem(UK);}catch(e){}return (u==='daily'||u==='hourly')&&has(u)?u:(D.rich&&has('hourly')?'hourly':'daily');}
 function okey(u){return u==='hourly'?OH:OK;}
 function order(u){var o=null;try{o=localStorage.getItem(okey(u));}catch(e){}return o==='old'?'old':'new';}
 function view(u){return order(u)==='new'&&has(u+'-new')?u+'-new':u;}
-function vis(){for(var i=0;i<W.length;i++)if(!W[i].hidden)return W[i];return null;}
-function show(v,focus){if(!has(v))v='week';W.forEach(function(w){w.hidden=w.getAttribute('data-wv')!==v;});
-try{localStorage.setItem(TK,v==='week'?'week':'inc');if(v!=='week')localStorage.setItem(UK,v.replace(/-new$/,''));}catch(e){}
+function vis(){var W=views();for(var i=0;i<W.length;i++)if(!W[i].hidden)return W[i];return null;}
+function show(v,focus,quiet){var W=views();if(W.length<2)return;if(!has(v))v='week';W.forEach(function(w){w.hidden=w.getAttribute('data-wv')!==v;});
+if(!quiet){try{localStorage.setItem(TK,v==='week'?'week':'inc');if(v!=='week')localStorage.setItem(UK,v.replace(/-new$/,''));}catch(e){}}
 if(focus){var w=sec.querySelector("[data-wv='"+v+"']"),b=w&&w.querySelector("button.hot"+(focus==='order'?"":"[aria-pressed='true']")+"[data-go='"+focus+"']");if(b)b.focus();}}
-sec.addEventListener('click',function(e){var b=e.target.closest?e.target.closest('button.hot'):null;if(!b)return;var g=b.getAttribute('data-go');
+sec.addEventListener('click',function(e){if(views().length<2)return;var b=e.target.closest?e.target.closest('button.hot'):null;if(!b)return;var g=b.getAttribute('data-go');
 if(g==='order'){var from=vis(),p=from&&from.querySelector("[data-i][aria-pressed='true']"),sel=p&&p.getAttribute('data-i'),u=from?from.getAttribute('data-wv').replace(/-new$/,''):unit();
 try{localStorage.setItem(okey(u),order(u)==='new'?'old':'new');}catch(x){}show(view(u),'order');var to=vis(),c=sel!=null&&to!==from?to.querySelector("[data-i='"+sel+"']"):null;
 if(c)c.click();return;}  // the chosen day / hour stays chosen in the other order (the same click as on its column)
 if(b.getAttribute('aria-pressed')==='true')return;show(g==='inc'?view(unit()):(g==='week'?g:view(g)),g);});
-var t=null;try{t=localStorage.getItem(TK);}catch(e){}if(t==='inc')show(view(unit()));})();"""
+function sync(pref){var W=views();if(W.length<2)return;if(pref&&has(pref)){show(pref,null,true);return;}var t=null;try{t=localStorage.getItem(TK);}catch(e){}if(t==='inc')show(view(unit()));else show('week',null,true);}
+var t=null;try{t=localStorage.getItem(TK);}catch(e){}if(t==='inc'&&views().length>=2)show(view(unit()));
+if(typeof window!=='undefined')window.usageWkSync=sync;})();"""
 
 
 # 每日增量 (per day / per hour): the linked selection. The chart's columns and the log's cards are real click areas laid
@@ -2711,8 +3140,10 @@ SEL_CSS = ("[data-wv] .dsel{position:absolute;display:block;box-sizing:border-bo
            " [data-wv] .hrow[aria-pressed=true]::before{border-color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}"
            " [data-wv] .hrow:hover:not([aria-pressed=true])::before{background:rgba(127,127,127,.12)}")
 SEL_JS = r"""(function(){var sec=document.getElementById('p-wk');if(!sec)return;
-function init(w){var img=w.querySelector('img[data-f]'),S=[].slice.call(w.querySelectorAll('img.ssprite')),off=S[0],onc=S[1],onr=S[2],I=[].slice.call(w.querySelectorAll('[data-i]'));
+function init(w,restoreIdx,restoreScroll){if(w._selInit)return;w._selInit=1;
+var img=w.querySelector('img[data-f]'),S=[].slice.call(w.querySelectorAll('img.ssprite')),off=S[0],onc=S[1],onr=S[2],I=[].slice.call(w.querySelectorAll('[data-i]'));
 if(!img||S.length<3||!I.length)return;var d0=+off.getAttribute('data-sel'),cur=d0,ready=false,seq=0;
+if(restoreIdx!=null&&I.some(function(e){return +e.getAttribute('data-i')===restoreIdx;}))cur=+restoreIdx;
 function url(k){var s=img.getAttribute('src')||'',r=/week-(daily|hourly)(-new)?\.png/;return r.test(s)?s.replace(r,'week-$1$2-'+k+'.png'):'';}
 function find(c,i){for(var j=0;j<I.length;j++)if(I[j].classList.contains(c)&&+I[j].getAttribute('data-i')===i)return I[j];return null;}
 function box(e){var c=e.getAttribute('data-clip');return c?c.split(',').map(parseFloat):[parseFloat(e.style.left),parseFloat(e.style.top),parseFloat(e.style.width),parseFloat(e.style.height)];}
@@ -2720,15 +3151,18 @@ function clip(im,e){if(!e){im.hidden=true;return;}var r=box(e);im.style.clipPath
 function mark(){I.forEach(function(e){if(e.getAttribute('aria-pressed')!==null)e.setAttribute('aria-pressed',+e.getAttribute('data-i')===cur?'true':'false');});}
 function reveal(e){var c=e&&e.closest?e.closest('.hscroll'):null;if(!c)return;var a=e.getBoundingClientRect(),b=c.getBoundingClientRect();
 if(a.top<b.top)c.scrollTop-=b.top-a.top;else if(a.bottom>b.bottom)c.scrollTop+=a.bottom-b.bottom;}
-function render(){mark();reveal(find('hrow',cur));if(!ready||cur===d0){S.forEach(function(im){im.hidden=true;});return;}off.hidden=false;clip(onc,find('dcol',cur));clip(onr,find('dcard',cur));}
+function render(noReveal){mark();if(!noReveal)reveal(find('hrow',cur));if(!ready||cur===d0){S.forEach(function(im){im.hidden=true;});return;}off.hidden=false;clip(onc,find('dcol',cur));clip(onr,find('dcard',cur));}
 function load(){ready=false;S.forEach(function(im){im.hidden=true;});var a=url('off'),b=url('on'),my=++seq,n=0;if(!a||w.hidden)return;
 [a,b].forEach(function(u){var im=new Image();im.onload=function(){if(my!==seq)return;if(++n===2){off.src=a;onc.src=b;onr.src=b;ready=true;render();}};im.src=u;});}
 w.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target.closest('[data-i]'):null;if(!t)return;cur=+t.getAttribute('data-i');render();});
-var HR=w.querySelector('img.hrows');if(HR&&!HR.complete)HR.addEventListener('load',function(){reveal(find('hrow',cur));});  // oldest first: the newest row is at the bottom
+var HR=w.querySelector('img.hrows');if(HR&&!HR.complete)HR.addEventListener('load',function(){if(restoreScroll==null)reveal(find('hrow',cur));});  // oldest first: the newest row is at the bottom
 if(window.MutationObserver){new MutationObserver(load).observe(img,{attributes:true,attributeFilter:['src']});
 new MutationObserver(function(){if(!w.hidden&&!ready)load();}).observe(w,{attributes:true,attributeFilter:['hidden']});}
-mark();load();}
-['daily','hourly','daily-new','hourly-new'].forEach(function(v){var w=sec.querySelector("[data-wv='"+v+"']");if(w)init(w);});})();"""
+if(restoreScroll!=null){var hs=w.querySelector('.hscroll');if(hs)hs.scrollTop=restoreScroll;}
+mark();render(restoreScroll!=null);load();}
+function sync(selMap,scrollMap){['daily','hourly','daily-new','hourly-new'].forEach(function(v){var w=sec.querySelector("[data-wv='"+v+"']");if(w)init(w,selMap?selMap[v]:null,scrollMap?scrollMap[v]:null);});}
+sync();
+if(typeof window!=='undefined')window.usageSelSync=sync;})();"""
 
 
 def select_html(sel, label_of, strip_src=None):
@@ -2771,13 +3205,32 @@ def select_html(sel, label_of, strip_src=None):
     return "".join(out), i0
 
 
-def week_views_html(ctx, gmeta, b64):
-    """The 本週總覽 pane: the overview image (embedded) plus the 每日增量 images when rendered (loaded from beside the
-    page on first use), each with buttons over the tabs drawn in it. Labels follow the page language (numeric in privacy)."""
+def _img_ver(path, gen=""):
+    """Numeric version query token for image URLs (?v=...), unique per render to prevent cache ghosting."""
+    if gen:
+        try:
+            return str(int(gen, 16))
+        except ValueError:
+            pass
+    try:
+        return str(path.stat().st_mtime_ns)
+    except OSError:
+        return "0"
+
+
+def _wk_hotspots_data(ctx):
     import chart_hud
     lk = "numeric" if ctx.privacy else ctx.lang
     HL = dict(chart_hud.BASE_STRINGS, **chart_hud.TRANSLATIONS.get(lk, {}))
     H = chart_hud.hotspots(HL)
+    return HL, H
+
+
+def week_views_html(ctx, gmeta, b64, gen=""):
+    """The 本週總覽 pane: the overview image (embedded) plus the 每日增量 images when rendered (loaded from beside the
+    page on first use), each with buttons over the tabs drawn in it. Labels follow the page language (numeric in privacy)."""
+    import chart_hud
+    HL, H = _wk_hotspots_data(ctx)
     inc = (gmeta or {}).get("inc") or {}
 
     def btn(go, rect, label, on, cls="hot"):
@@ -2805,13 +3258,13 @@ def week_views_html(ctx, gmeta, b64):
         for v, fn, ordr in INC_VIEWS:
             if ordr == "new" and not have_new:
                 continue
-            ver = int((ctx.hist_dir / fn).stat().st_mtime)
+            ver = _img_ver(ctx.hist_dir / fn, gen)
             sel = ((gmeta or {}).get("sel") or {}).get(v)
             unit = v.split("-")[0]
             day_label = lambda k: chart_hud.sfmt(HL["day_fmt"], d=k + 1, day=k + 1)
             hour_label = lambda k, sel=sel: (sel.get("labels") or [])[k] or ""
             rows_fn = HOURLY_ROWS_FILE_NEW if ordr == "new" else HOURLY_ROWS_FILE
-            rver = int((ctx.hist_dir / rows_fn).stat().st_mtime) if (ctx.hist_dir / rows_fn).exists() else None
+            rver = _img_ver(ctx.hist_dir / rows_fn, gen) if (ctx.hist_dir / rows_fn).exists() else None
             strip_src = (rows_fn, f"{rows_fn}?v={rver}") if unit == "hourly" and rver is not None else None
             dsel, i0 = select_html(sel, day_label if unit == "daily" else hour_label, strip_src) if sel else (None, None)
             parts.append(f"<div class='gwrap' data-wv='{v}' hidden><img alt='' loading='lazy' data-f='{fn}' src='{fn}?v={ver}'>"
@@ -2820,7 +3273,7 @@ def week_views_html(ctx, gmeta, b64):
     return f"<section id='p-wk' class='on' data-inc=\"{dinc}\">" + "".join(parts) + "</section>"
 
 
-def write_html(ctx, sums, now, nowa, zl, gen=""):
+def write_html(ctx, sums, now, nowa, zl, gen="", pending=False, snap=None):
     L, T = ctx.L, ctx.theme
     latin = ctx.lang if ctx.lang in LATIN_LANGS else "en"  # es / pt / fr / de / id, else English (ja / ko too)
     MS = MANUAL_STR["numeric"] if ctx.privacy else (MANUAL_STR["zh-TW"] if ctx.lang.startswith("zh") else MANUAL_STR[latin])
@@ -2844,7 +3297,10 @@ def write_html(ctx, sums, now, nowa, zl, gen=""):
     tabs, panes = [], []
     wk = ctx.hist_dir / "week-current.png"
     tabs.append(f"<button data-k='wk' class='on'>{html.escape(L['rwk'])}</button>")
-    panes.append(week_views_html(ctx, gmeta, b64) if wk.exists() else f"<section id='p-wk' class='on'><div class='warn'>{html.escape(L['week_empty'])}</div></section>")
+    panes.append(
+        week_views_html(ctx, gmeta, b64, gen=gen) if wk.exists() else
+        f"<section id='p-wk' class='on'><div class='{'info chart-pending' if pending else 'warn'}'>{html.escape(L['charts_updating'] if pending else L['week_empty'])}</div></section>"
+    )
     for i, S in enumerate(sums):
         rows = "".join(f"<tr><td>{w['start']:%Y-%m-%d}</td><td>{w['last']}/{ctx.period_days}</td><td class='{'over' if w['over'] else 'under'}'>"
                        f"{usage_palette.UP if w['over'] else usage_palette.DOWN} {w['peak']:.0f}%</td><td>{w['pace_ref']:.0f}%</td><td>{L['yes'] if w['hit100'] else '—'}</td></tr>" for w in reversed(S["weeks"])) \
@@ -2852,33 +3308,48 @@ def write_html(ctx, sums, now, nowa, zl, gen=""):
         sp = "".join(f"<tr><td>{k}</td><td>${v:.2f}</td></tr>" for k, v in S["spend"].items()) or f"<tr><td colspan=2>{html.escape(L['no_spend'])}</td></tr>"
         warn = f"<div class='warn'>{html.escape(L['sparse'].format(n=S['n'], m=S['minw']))}</div>" if S["sparse"] else ""
         tabs.append(f"<button data-k='{S['key']}' >{html.escape(S['label'])}</button>")
-        panes.append(f"<section id='p-{S['key']}'>{warn}<img alt='' data-f='history-{S['key']}.png' src='data:image/png;base64,{b64(ctx.hist_dir / ('history-' + S['key'] + '.png'))}'>"
+        hp = ctx.hist_dir / f"history-{S['key']}.png"
+        himg = (f"<img alt='' data-f='history-{S['key']}.png' src='data:image/png;base64,{b64(hp)}'>"
+                if hp.exists() else f"<div class='info chart-pending'>{html.escape(L['charts_updating'])}</div>")
+        panes.append(f"<section id='p-{S['key']}'>{warn}{himg}"
                      f"<div class='tables'><table><caption>{html.escape(L['weekly_detail'])}</caption><tr><th>{L['week']}</th><th>{L['days']}</th><th>{L['peak']}</th>"
                      f"<th>{L['pace']}</th><th>{L['at100']}</th></tr>{rows}</table><table><caption>{html.escape(L['spend_title'])}</caption>"
                      f"<tr><th>{L['month']}</th><th>{L['amount']}</th></tr>{sp}</table></div></section>")
-    imgs = clkbar = ""
-    if (ctx.hist_dir / "clock-1d.png").exists() and (ctx.hist_dir / clock_file("wk")).exists():
-        def menu(mid, label, opts, cur):
-            rows = "".join(f"<li role='option' id='{mid}-{k}' data-v='{k}' aria-selected='{'true' if k == cur else 'false'}'><span>{html.escape(v)}</span></li>"
-                           for k, v in opts)
-            return (f"<span class='pal psel' id='{mid}sel'><span id='{mid}l'>{html.escape(label)}</span>"
-                    f"<button type='button' class='pbtn' id='{mid}btn' aria-haspopup='listbox' aria-expanded='false' aria-labelledby='{mid}l {mid}cur'>"
-                    f"<span id='{mid}cur'><span>{html.escape(dict(opts)[cur])}</span></span></button>"
-                    f"<ul class='plist' id='{mid}list' role='listbox' tabindex='-1' aria-labelledby='{mid}l' hidden>{rows}</ul></span>")
-        bar = (menu("cld", L["clock_dl"], [(k, L["clock_do"][k]) for k in CLOCK_DIALS], "24")
-               + menu("clk", L["clock_rl"], [(k, L["clock_ro"][k]) for k in CLOCK_RANGES], "wk")
-               + menu("clo", L["clock_ll"], [(k, L["clock_lo"][k]) for k in ("ov", "sd")], "ov")
-               + menu("clf", L["clock_fl"], [(k, L["clock_fo"][k]) for k in ("t", "s")], "t"))
-        clkbar = f"<div class='clkbar'>{bar}</div>"  # one full-width toolbar above both cards: wrapping never moves a card
+    has_clk = (ctx.hist_dir / "clock-1d.png").exists() and (ctx.hist_dir / clock_file("wk")).exists()
+
+    def menu(mid, label, opts, cur):
+        rows = "".join(f"<li role='option' id='{mid}-{k}' data-v='{k}' aria-selected='{'true' if k == cur else 'false'}'><span>{html.escape(v)}</span></li>"
+                       for k, v in opts)
+        return (f"<span class='pal psel' id='{mid}sel'><span id='{mid}l'>{html.escape(label)}</span>"
+                f"<button type='button' class='pbtn' id='{mid}btn' aria-haspopup='listbox' aria-expanded='false' aria-labelledby='{mid}l {mid}cur'>"
+                f"<span id='{mid}cur'><span>{html.escape(dict(opts)[cur])}</span></span></button>"
+                f"<ul class='plist' id='{mid}list' role='listbox' tabindex='-1' aria-labelledby='{mid}l' hidden>{rows}</ul></span>")
+    bar = (menu("cld", L["clock_dl"], [(k, L["clock_do"][k]) for k in CLOCK_DIALS], "24")
+           + menu("clk", L["clock_rl"], [(k, L["clock_ro"][k]) for k in CLOCK_RANGES], "wk")
+           + menu("clo", L["clock_ll"], [(k, L["clock_lo"][k]) for k in ("ov", "sd")], "ov")
+           + menu("clf", L["clock_fl"], [(k, L["clock_fo"][k]) for k in ("t", "s")], "t"))
+    clkbar = f"<div class='clkbar'{'' if has_clk else ' hidden'}>{bar}</div>"  # one full-width toolbar above both cards: wrapping never moves a card
+    imgs = ""
+    if has_clk:
         imgs = (f"<figure><img alt='' id='clk1img' data-f='clock-1d.png' src='data:image/png;base64,{b64(ctx.hist_dir / 'clock-1d.png')}'></figure>"
                 f"<figure><img alt='' id='clkimg' data-f='{clock_file('wk')}' src='data:image/png;base64,{b64(ctx.hist_dir / clock_file('wk'))}'></figure>")
     tabs.append(f"<button data-k='clock'>{html.escape(L['clock_tab'])}</button>")
     subs = clock_sub_texts(L, zl)
+    no_clk = f"<div class='{'info chart-pending' if pending else 'warn'}'>{html.escape(L['charts_updating'] if pending else L['no_clock'])}</div>"
     panes.append(f"<section id='p-clock'><div class='sub' id='clksub' data-s=\"{html.escape(json.dumps(subs, ensure_ascii=False), quote=True)}\">{html.escape(subs['24'])}</div>"
-                 f"{clkbar}<div class='clocks'>{imgs or '<div class=warn>' + html.escape(L['no_clock']) + '</div>'}</div></section>")
+                 f"{clkbar}<div class='clocks'>{imgs or no_clk}</div></section>")
     ctjson = clock_tips_json(ctx)
-    ckdata = usage_checkins_ui.to_script_json(checkin_page_data(ctx, sums))
+    ckdata = usage_checkins_ui.to_script_json(checkin_page_data(ctx, sums, snap=snap))
     rjs = json.dumps({k: L[k] for k in ("loading", "refresh", "conn_err", "refreshing", "ph_read", "ph_draw")}, ensure_ascii=False).replace("<", "\\u003c")
+    HL, H = _wk_hotspots_data(ctx)
+    wkhot = {"tabs": H["tabs"], "units": H["units"], "order": H["order"],
+             "tab_week": HL["tab_week"], "tab_daily": HL["tab_daily"],
+             "unit_day": HL["unit_day"], "unit_hour": HL["unit_hour"],
+             "order_new": HL["order_new"], "day_fmt": HL["day_fmt"]}
+    cstr = json.dumps({"updating": L["charts_updating"], "failed": L["charts_failed"],
+                       "week_empty": L["week_empty"], "gen": gen, "wkhot": wkhot}, ensure_ascii=False).replace("<", "\\u003c")
+    cbanner = (f'<div id="chartstatus" class="info" role="status" aria-live="polite" data-pending="1">{html.escape(L["charts_updating"])}</div>'
+               if pending else '<div id="chartstatus" class="info" role="status" aria-live="polite" hidden></div>')
     tabs.append(f"<button data-k='checkin'>{html.escape(L['checkin_tab'])}</button>")
     panes.append(usage_checkins_ui.pane_html(ctx.ck_strings(), html.escape(L["ck_hint"])))
     bdstr = usage_breakdown_ui.for_lang(ctx.lang)  # the Built-in tab: Grok Bot's built-in usage report (newest snapshot)
@@ -3034,7 +3505,7 @@ html[data-patterns="1"] .badge:not(.note)::before{{content:"▲ "}} .pal{{color:
 <form id="manualform" class="ckform" hidden><label>{html.escape(MS['pct'])} <input id="mpct" type="number" min="0" max="200" step="0.1" required style="width:6em"> <span class="sub">{html.escape(MS.get('pct_note', ''))}</span></label>
 <label>{html.escape(MS['reset'])} <input id="mreset" maxlength="64" placeholder="{html.escape(MS['reset_ph'])}" style="width:22em"></label>
 <button class="btn" type="submit">{html.escape(MS['save'])}</button><span class="sub">{html.escape(MS['hint'])}</span><span id="mmsg"></span></form>
-<div id="ledger"></div>{''.join(panes)}</div>
+{cbanner}<div id="ledger"></div>{''.join(panes)}</div>
 <script type="application/json" id="ckdata">{ckdata}</script><script>{usage_checkins_ui.JS}</script>
 <script type="application/json" id="bddata">{bddata}</script><script>{usage_breakdown_ui.JS}</script>
 <script type="application/json" id="ledgerdata">{ledjson}</script><script type="application/json" id="ledgerstr">{lsjson}</script><script>{LEDGER_JS}</script>
@@ -3042,6 +3513,7 @@ html[data-patterns="1"] .badge:not(.note)::before{{content:"▲ "}} .pal{{color:
 <script type="application/json" id="paldata">{paldata}</script><script>{PALETTE_JS}</script>
 <script type="application/json" id="clocktips">{ctjson}</script><script>{CLOCKTIP_JS}</script>
 <script type="application/json" id="updstr">{usjson}</script><script>{UPDATE_JS}</script>
+<script type="application/json" id="chartstr">{cstr}</script><script>{STARTUP_POLL_JS}</script>
 {'' if ctx.privacy else f'<script>{MASCOT_JS}</script>'}
 <script>
 var TK=(document.querySelector('meta[name="usage-token"]')||{{}}).content||'';
@@ -3057,15 +3529,18 @@ mb.onclick=function(){{mf.hidden=!mf.hidden;if(!mf.hidden)$('mpct').focus();}};
 mf.onsubmit=function(e){{e.preventDefault();mm.textContent=T.loading;
 fetch('/api/manual',{{method:'POST',headers:{{'X-Usage-Token':TK,'Content-Type':'application/json'}},body:JSON.stringify({{pct:$('mpct').value,reset:$('mreset').value}})}})
 .then(r=>r.json()).then(j=>{{if(j.ok){{location.reload();return;}}mm.textContent=j.error||'×';}}).catch(()=>{{mm.textContent=T.conn_err;}});}};
-// refresh: live elapsed seconds on the button, the server's phase (reading usage / drawing charts) next to it
-rb.onclick=function(){{if(rb.disabled)return;var t0=Date.now(),tick,poll,done=false;rb.disabled=true;rb.setAttribute('aria-busy','true');rm.textContent='';
-function show(){{rb.innerHTML='<span class="spin"></span>';rb.appendChild(document.createTextNode(T.refreshing.replace('{{s}}',Math.floor((Date.now()-t0)/1000))));}}
-function stop(msg){{done=true;clearInterval(tick);clearTimeout(poll);rb.disabled=false;rb.removeAttribute('aria-busy');rb.textContent=T.refresh;rm.textContent=msg||'';}}
-function ph(){{fetch('/api/status',{{cache:'no-store'}}).then(r=>r.ok?r.json():null).then(j=>{{if(done||!j)return;var t=T['ph_'+j.phase];if(t!=null)rm.textContent=t;}})
-.catch(()=>{{}}).then(()=>{{if(!done)poll=setTimeout(ph,1500);}});}}
-show();tick=setInterval(show,1000);poll=setTimeout(ph,700);
-fetch('/api/refresh',{{method:'POST',headers:{{'X-Usage-Token':TK}}}}).then(r=>r.json()).then(j=>{{if(j.ok){{done=true;clearTimeout(poll);location.reload();return;}}
-var e=String(j.error||'×');stop((e.length>90?e.slice(0,90)+'…':e)+(j.retry_in?' ('+j.retry_in+'s)':''));}}).catch(()=>{{stop(T.conn_err);}});}};
+// refresh: live elapsed seconds on the button, non-blocking POST /api/refresh + shared status poller
+rb.onclick=function(){{if(rb.disabled)return;var t0=Date.now(),tick,done=false;rb.disabled=true;rb.setAttribute('aria-busy','true');rm.textContent='';
+function show(){{rb.textContent='';var sp=document.createElement('span');sp.className='spin';rb.appendChild(sp);rb.appendChild(document.createTextNode(T.refreshing.replace('{{s}}',Math.floor((Date.now()-t0)/1000))));}}
+function stop(msg){{done=true;clearInterval(tick);rb.disabled=false;rb.removeAttribute('aria-busy');rb.textContent=T.refresh;rm.textContent=msg||'';}}
+show();tick=setInterval(show,1000);
+fetch('/api/refresh',{{method:'POST',headers:{{'X-Usage-Token':TK}}}}).then(r=>r.json()).then(j=>{{
+if(!j||!j.ok){{var e=String((j&&j.error)||'×');stop((e.length>90?e.slice(0,90)+'…':e)+(j&&j.retry_in?' ('+j.retry_in+'s)':''));return;}}
+if(window.usageStartPoll){{window.usageStartPoll({{targetRound:j.round||0,
+onPhase:function(p){{if(done)return;var t=T['ph_'+p];if(t!=null)rm.textContent=t;}},
+onDone:function(){{if(!done)stop('');}},
+onError:function(err){{var e=String(err||'×');stop(e.length>90?e.slice(0,90)+'…':e);}}}});}}
+else stop('');}}).catch(()=>{{stop(T.conn_err);}});}};
 }})();
 var h=location.hash.slice(1),t=document.querySelector("nav>button[data-k='"+h+"']");if(t)t.click();
 </script></body></html>"""
@@ -3157,7 +3632,7 @@ def _recursion_where(exc):
 
 
 def take_sample(ctx, pct=None, source="sampler", fail_reason=None, reset_at=None, phase=None, draw_lock=None,
-                record_failure=True):
+                record_failure=True, render_fn=None):
     """One reading -> samples.csv + shared ledger (usage_ledger.py).
     `pct` given = a manual reading (no Grok Build launch); `reset_at` (aware datetime) optionally
     goes with it and is cached to state.json.
@@ -3235,12 +3710,15 @@ def take_sample(ctx, pct=None, source="sampler", fail_reason=None, reset_at=None
         lk.release()
     t_read = time.monotonic()
     say("draw")
-    with (draw_lock or threading.RLock()):
-        for fn in (render_clock, render_history):  # failure-safe re-render
-            try:
-                fn(ctx)
-            except Exception as exc:
-                print(f"Warning: {fn.__name__} failed: {exc}", file=sys.stderr)
+    if render_fn is not None:
+        render_fn()
+    else:
+        with (draw_lock or threading.RLock()):
+            for fn in (render_clock, render_history):  # failure-safe re-render
+                try:
+                    fn(ctx)
+                except Exception as exc:
+                    print(f"Warning: {fn.__name__} failed: {exc}", file=sys.stderr)
     timings = {"read": round(t_read - t_start, 2), "draw": round(time.monotonic() - t_read, 2)}
     print(f"sample ({source}): read {timings['read']:.1f} s, draw {timings['draw']:.1f} s", file=sys.stderr)
     if pct is None:
@@ -3384,7 +3862,7 @@ def _plain_name(x):
     return bool(x) and x not in (".", "..") and not any(c in x for c in "\\:\x00")
 
 
-def serve(ctx, allow_remote=False):
+def serve(ctx, allow_remote=False, stop_event=None):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     if ctx.host not in ("127.0.0.1", "localhost", "::1") and not allow_remote:
         print(json.dumps({"ok": False, "error": "non-loopback host refused; pass --allow-remote"})); sys.exit(2)
@@ -3393,7 +3871,18 @@ def serve(ctx, allow_remote=False):
         extra_hosts.append(ctx.host)
         print("WARNING: serving on a non-loopback address; anyone on the network who learns the token can check in "
               "and trigger refreshes. Add the name you browse with to history_allowed_hosts.", file=sys.stderr)
-    busy = threading.Lock(); state = {"last_refresh": 0.0, "ck": {}, "upd_at": 0.0, "upd": None, "updating": False, "phase": None}
+    manual_busy = threading.Lock()
+    q_cond = threading.Condition()
+    state = {
+        "last_refresh": 0.0, "ck": {}, "upd_at": 0.0, "upd": None,
+        "updating": False, "phase": None,
+        "charts_ready": False, "charts_state": "drawing", "charts_error": None,
+        "round": 0, "completed_round": 0, "pending_round": None,
+        "round_state": "drawing", "round_error": None,
+        "gen": _read_text(ctx.hist_dir / GEN_FILE),
+        "sections": {k: None for k in ROUND_SECTIONS},
+        "page_data": None,
+    }
     upd_lock = threading.Lock()
     boot = f"{os.getpid()}-{time.time():.0f}"  # changes on every start: the page reloads once a new server answers
     try:  # the commit this server runs; a saved "previous version" equal to it is not offered
@@ -3405,15 +3894,185 @@ def serve(ctx, allow_remote=False):
     token = local_guard.new_token()
     token_file = ctx.data_dir / "history_server.token"
 
-    draw_lock = threading.RLock()  # one drawing pass at a time (refresh cycle or an on-demand palette)
+    draw_gate = _DrawGate()  # single matplotlib thread; palette_render(priority=True) cuts in between sections
+    stop_ev = stop_event if stop_event is not None else threading.Event()
+    queue = {"seq": 0, "active": None, "pending": None}
 
-    def regen():
-        with draw_lock:
-            for fn in (render_clock, render_history):
-                try:
-                    fn(ctx)
-                except Exception as exc:
-                    print(f"Warning: {exc}", file=sys.stderr)
+    def _run_round_draw(job):
+        import shutil
+        errors = []
+        round_gen = _mint_gen()
+        stage_root = ctx.hist_dir / "pal" / f".stage-{round_gen}"
+        try:
+            snap = _read_round_snapshot(ctx)
+            for sec in ROUND_SECTIONS:
+                if stop_ev.is_set():
+                    return errors
+                with draw_gate:
+                    if stop_ev.is_set():
+                        return errors
+                    try:
+                        if sec == "wk":
+                            _render_section_wk(ctx, snap, stage_root)
+                        elif sec == "clock":
+                            _render_section_clock(ctx, snap, stage_root)
+                        else:
+                            _render_section_range(ctx, snap, sec, stage_root)
+                    except Exception as exc:
+                        errors.append(str(exc))
+                        print(f"Warning: section '{sec}' failed: {exc}", file=sys.stderr)
+                        break
+                    with q_cond:
+                        state["sections"][sec] = round_gen
+            if not errors and not stop_ev.is_set():
+                with draw_gate:
+                    if not stop_ev.is_set():
+                        pdata = _commit_round(ctx, snap, stage_root, round_gen)
+                        with q_cond:
+                            state["gen"] = round_gen
+                            state["page_data"] = pdata
+                            state["charts_error"] = None
+                            state["charts_ready"] = True
+                            state["charts_state"] = "ready"
+                            state["completed_round"] = job["round"]
+                            state["round_state"] = "ready"
+                            state["round_error"] = None
+        except Exception as exc:
+            errors.append(str(exc))
+            print(f"Warning: {exc}", file=sys.stderr)
+        finally:
+            shutil.rmtree(stage_root, ignore_errors=True)
+        if errors:
+            err_msg = "render failed" if ctx.privacy else "; ".join(errors)
+            with q_cond:
+                state["round_error"] = err_msg
+                state["round_state"] = "error"
+                if not state["charts_ready"]:
+                    state["charts_error"] = err_msg
+                    state["charts_state"] = "error"
+                else:
+                    state["charts_state"] = "ready"
+        job["errors"] = errors
+        return errors
+
+    def _submit_job(kind, read=False, wait=False):
+        ev = threading.Event() if wait else None
+        with q_cond:
+            pj = queue["pending"]
+            if pj is not None:
+                if read:
+                    pj["read"] = True
+                    pj["kind"] = "refresh"
+                if ev is not None:
+                    pj["waiters"].append(ev)
+                job = pj
+            else:
+                queue["seq"] += 1
+                job = {"round": queue["seq"], "kind": kind, "read": read,
+                       "waiters": [ev] if ev is not None else [], "errors": []}
+                queue["pending"] = job
+                state["pending_round"] = job["round"]
+            q_cond.notify_all()
+        if ev is not None:
+            while not ev.wait(0.2):
+                if stop_ev.is_set():
+                    break
+        return job
+
+    def sync_regen():
+        job = _submit_job("sync", read=False, wait=True)
+        return job.get("errors", [])
+
+    def _render_worker():
+        while not stop_ev.is_set():
+            with q_cond:
+                while queue["pending"] is None and not stop_ev.is_set():
+                    q_cond.wait(0.5)
+                if stop_ev.is_set():
+                    break
+                job = queue["pending"]
+                queue["pending"] = None
+                queue["active"] = job
+                state["pending_round"] = None
+                state["round"] = job["round"]
+                state["round_error"] = None
+                if job["read"]:
+                    state["last_refresh"] = time.time()
+                    state["phase"] = "read"
+                    state["round_state"] = "reading"
+                else:
+                    state["phase"] = "draw"
+                    state["round_state"] = "drawing"
+                state["charts_state"] = "drawing"
+            try:
+                if job["read"]:
+                    def set_phase(p):
+                        with q_cond:
+                            state["phase"] = p
+                            state["round_state"] = "reading" if p == "read" else "drawing"
+
+                    try:
+                        take_sample(ctx, source="refresh", phase=set_phase, render_fn=lambda: _run_round_draw(job))
+                    except Exception as exc:
+                        err_msg = "source read failed" if ctx.privacy else f"refresh failed: {exc}"
+                        with q_cond:
+                            state["round_error"] = err_msg
+                            state["round_state"] = "error"
+                            if not state["charts_ready"]:
+                                state["charts_error"] = err_msg
+                                state["charts_state"] = "error"
+                            else:
+                                state["charts_state"] = "ready"
+                    finally:
+                        with q_cond:
+                            state["last_refresh"] = time.time()
+                else:
+                    _run_round_draw(job)
+            finally:
+                with q_cond:
+                    queue["active"] = None
+                    if queue["pending"] is None:
+                        state["phase"] = None
+                for ev in job["waiters"]:
+                    ev.set()
+                with q_cond:
+                    q_cond.notify_all()
+
+    def request_refresh():
+        if manual_mode(ctx):
+            return 400, {"ok": False, "error": "pct_source is manual: use Enter manually", "code": "manual_mode"}
+        with q_cond:
+            aj, pj = queue["active"], queue["pending"]
+            if aj is not None and aj["read"]:
+                # a refresh round is already running (reading or drawing): this click is part of it, no second read
+                return 202, {"ok": True, "round": aj["round"], "merged": True, "queued": False}
+            if pj is not None:
+                pj["read"] = True
+                pj["kind"] = "refresh"
+                q_cond.notify_all()
+                return 202, {"ok": True, "round": pj["round"], "merged": True, "queued": True}
+            if aj is not None:
+                # a startup / check-in / settings redraw is running: queue one refresh round after it
+                wait = ctx.refresh_cooldown - (time.time() - state["last_refresh"])
+                if wait > 0:
+                    return 429, {"ok": False, "error": "cooldown", "retry_in": int(wait) + 1}
+                queue["seq"] += 1
+                job = {"round": queue["seq"], "kind": "refresh", "read": True, "waiters": [], "errors": []}
+                queue["pending"] = job
+                state["pending_round"] = job["round"]
+                q_cond.notify_all()
+                return 202, {"ok": True, "round": job["round"], "merged": True, "queued": True}
+            wait = ctx.refresh_cooldown - (time.time() - state["last_refresh"])
+            if wait > 0:
+                return 429, {"ok": False, "error": "cooldown", "retry_in": int(wait) + 1}
+            state["last_refresh"] = time.time()
+            queue["seq"] += 1
+            job = {"round": queue["seq"], "kind": "refresh", "read": True, "waiters": [], "errors": []}
+            queue["pending"] = job
+            state["pending_round"] = job["round"]
+            state["round_error"] = None
+            q_cond.notify_all()
+            return 202, {"ok": True, "round": job["round"], "merged": False, "queued": False}
 
     def palette_render(d):
         """POST /api/palette/render {"name": ...}: draw that palette's images (cached until the next refresh)."""
@@ -3432,7 +4091,7 @@ def serve(ctx, allow_remote=False):
         dial = d.get("dial")
         if dial is not None and dial not in CLOCK_DIALS:
             return 400, {"ok": False, "error": "unknown clock dial"}
-        with draw_lock:
+        with draw_gate.priority():
             try:
                 out = render_palette(ctx, name, clock, mode, pat, dial)
                 if out.get("ok") and usage_palette.is_custom(name):  # the page sets its CSS colours from these
@@ -3441,7 +4100,12 @@ def serve(ctx, allow_remote=False):
             except Exception as exc:
                 print(f"Warning: palette '{name}' render failed: {exc}", file=sys.stderr)
                 return 500, {"ok": False, "error": "render failed"}
-    regen()  # always rebuild on start, so an updated version's page shows right away
+
+    with draw_gate:
+        try:
+            rewrite_page(ctx, pending=True)
+        except Exception as exc:
+            print(f"Warning: {exc}", file=sys.stderr)
 
     def last_update():
         p = ctx.hist_dir / "index.html"
@@ -3471,7 +4135,7 @@ def serve(ctx, allow_remote=False):
         except usage_checkins.CheckinError as exc:
             return 400, {"ok": False, "error": str(exc), "code": exc.code}
         state["ck"][key] = time.time()
-        regen()
+        sync_regen()
         if ctx.privacy:
             r = dict(r, name="", note="")
         return 200, {"ok": True, "checkin": r}
@@ -3497,14 +4161,14 @@ def serve(ctx, allow_remote=False):
         try:
             with usage_lock.write_lock(ctx.data_dir):
                 save_page_setting(ctx.cfg_path, ctx.data_dir, key, v)
-            with draw_lock:
+            with draw_gate:
                 ctx.reload()
         except Exception as exc:
             return 500, {"ok": False, "error": "write failed" if ctx.privacy else f"could not save the setting: {exc}"}
         if key in ("anim", "mascot", "seasonal"):  # page-only switch: rebuild the page, no chart redraw
-            with draw_lock:
+            with draw_gate:
                 try:
-                    rewrite_page(ctx)
+                    rewrite_page(ctx, pending=(state["charts_state"] == "drawing"))
                 except Exception as exc:
                     print(f"Warning: {exc}", file=sys.stderr)
             if key == "mascot":
@@ -3512,7 +4176,7 @@ def serve(ctx, allow_remote=False):
             if key == "seasonal":
                 return 200, {"ok": True, key: ctx.seasonal_setting, "locked": False}
             return 200, {"ok": True, key: ctx.anim_setting, "locked": ctx.anim_locked}
-        regen()
+        sync_regen()
         return 200, {"ok": True, key: v, "locked": ctx.lang_locked if key == "lang" else ctx.tz_locked}
 
     def interval_setting(d):
@@ -3528,9 +4192,9 @@ def serve(ctx, allow_remote=False):
         try:
             with usage_lock.write_lock(ctx.data_dir):
                 save_page_setting(ctx.cfg_path, ctx.data_dir, "sample_interval_minutes", v)
-            with draw_lock:
+            with draw_gate:
                 ctx.reload()
-                rewrite_page(ctx)
+                rewrite_page(ctx, pending=(state["charts_state"] == "drawing"))
         except Exception as exc:
             return 500, {"ok": False, "error": "write failed" if ctx.privacy else f"could not save the setting: {exc}"}
         return 200, {"ok": True, "minutes": ctx.interval}
@@ -3546,11 +4210,11 @@ def serve(ctx, allow_remote=False):
                 where = save_page_setting(ctx.cfg_path, ctx.data_dir, "display_offset", v)
             if ctx.cfg_path and Path(where) == Path(ctx.cfg_path):
                 ctx.cfg = dict(ctx.cfg, display_offset=v)
-            with draw_lock:
+            with draw_gate:
                 ctx.display_offset = v
         except Exception as exc:
             return 500, {"ok": False, "error": "write failed" if ctx.privacy else f"could not save the setting: {exc}"}
-        regen()
+        sync_regen()
         return 200, {"ok": True, "display_offset": v}
 
     def forecast_setting(d):
@@ -3563,11 +4227,11 @@ def serve(ctx, allow_remote=False):
         try:
             with usage_lock.write_lock(ctx.data_dir):
                 save_page_setting(ctx.cfg_path, ctx.data_dir, "forecast_sensitivity", v)
-            with draw_lock:
+            with draw_gate:
                 ctx.reload()
         except Exception as exc:
             return 500, {"ok": False, "error": "write failed" if ctx.privacy else f"could not save the setting: {exc}"}
-        regen()
+        sync_regen()
         return 200, {"ok": True, "sensitivity": ctx.forecast_sensitivity}
 
     def patterns_setting(d):
@@ -3730,14 +4394,15 @@ def serve(ctx, allow_remote=False):
             reset_at = manual_entry.parse_reset_input(d.get("reset"), datetime.now(ctx.tz), ctx.tz, ctx.period_days)
         except manual_entry.ManualError as exc:
             return 400, {"ok": False, "error": str(exc), "code": "bad_manual_value"}
-        if not busy.acquire(blocking=False):
+        if not manual_busy.acquire(blocking=False):
             return 409, {"ok": False, "error": "busy"}
         try:
-            return 200, take_sample(ctx, pct, source="manual", reset_at=reset_at, draw_lock=draw_lock)
+            res = take_sample(ctx, pct, source="manual", reset_at=reset_at, render_fn=sync_regen)
+            return 200, res
         except Exception as exc:
             return 500, {"ok": False, "error": "write failed" if ctx.privacy else f"manual entry failed: {exc}"}
         finally:
-            busy.release()
+            manual_busy.release()
 
     class H(BaseHTTPRequestHandler):
         def _send(self, code, body, ct="application/json; charset=utf-8", extra=None):
@@ -3771,11 +4436,13 @@ def serve(ctx, allow_remote=False):
                 if not p.exists():
                     return self._send(404, {"ok": False, "error": "not rendered"})
                 if usage_breakdown.newest_mtime(ctx.data_dir) > p.stat().st_mtime:  # a snapshot was dropped in: page only
-                    with draw_lock:
+                    if draw_gate.acquire(blocking=False):
                         try:
-                            rewrite_page(ctx)
+                            rewrite_page(ctx, pending=(state["charts_state"] == "drawing"))
                         except Exception as exc:
                             print(f"Warning: {exc}", file=sys.stderr)
+                        finally:
+                            draw_gate.release()
                 page = local_guard.inject_token(p.read_text(encoding="utf-8"), token)
                 return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             parts = u.path[1:].split("/")
@@ -3793,10 +4460,38 @@ def serve(ctx, allow_remote=False):
                 lp = Path(ctx.ledger_path)
                 return self._send(200, lp.read_bytes()) if lp.exists() else self._send(404, {"ok": False, "error": "no ledger yet; run: usage_history.py sample"})
             if u.path == "/api/status":
-                return self._send(200, {"ok": True, "last_update": last_update(), "last_update_short": last_update_short(), "busy": busy.locked(), "timezone": ctx.zlabel(),
-                                        "sample_interval_minutes": ctx.interval, "pct_source": "manual" if manual_mode(ctx) else "auto",
-                                        "boot": boot, "updating": state["updating"],
-                                        "phase": state["phase"] if busy.locked() else None})
+                with q_cond:
+                    aj = queue["active"]
+                    is_busy = manual_busy.locked() or (aj is not None and aj["kind"] == "refresh")
+                    ph = state["phase"] if (aj is not None or manual_busy.locked()) else None
+                    st_payload = {
+                        "ok": True, "last_update": last_update(), "last_update_short": last_update_short(),
+                        "busy": is_busy, "timezone": ctx.zlabel(),
+                        "sample_interval_minutes": ctx.interval, "pct_source": "manual" if manual_mode(ctx) else "auto",
+                        "boot": boot, "updating": state["updating"], "phase": ph,
+                        "charts_ready": state["charts_ready"],
+                        "charts_state": state["charts_state"],
+                        "charts_error": state["charts_error"],
+                        "round": state["round"],
+                        "completed_round": state["completed_round"],
+                        "pending_round": state["pending_round"],
+                        "round_state": state["round_state"],
+                        "round_error": state["round_error"],
+                        "gen": state["gen"],
+                        "sections": dict(state["sections"]),
+                    }
+                return self._send(200, st_payload)
+            if u.path == "/api/page-data":
+                with q_cond:
+                    pdata = dict(state["page_data"]) if state["page_data"] else None
+                    cr = state["completed_round"]
+                    cg = state["gen"]
+                if pdata is None:
+                    with draw_gate:
+                        snap = _read_round_snapshot(ctx)
+                        pdata = _build_page_data(ctx, snap, cg)
+                pdata["round"] = cr
+                return self._send(200, pdata)
             if u.path == "/api/update/state":
                 return self._send(200, update_info())
             if u.path in ("/api/checkins", "/api/checkins/search"):  # read-only
@@ -3900,23 +4595,7 @@ def serve(ctx, allow_remote=False):
                     return self._send(400, {"ok": False, "error": "bad json"})
                 return self._send(*update_settings(d))
             if u.path == "/api/refresh":
-                if manual_mode(ctx):
-                    return self._send(400, {"ok": False, "error": "pct_source is manual: use Enter manually", "code": "manual_mode"})
-                if not busy.acquire(blocking=False):
-                    return self._send(409, {"ok": False, "error": "busy"})
-                try:
-                    wait = ctx.refresh_cooldown - (time.time() - state["last_refresh"])
-                    if wait > 0:
-                        return self._send(429, {"ok": False, "error": "cooldown", "retry_in": int(wait) + 1})
-                    state["last_refresh"] = time.time()
-                    try:
-                        return self._send(200, take_sample(ctx, source="refresh", phase=lambda p: state.__setitem__("phase", p),
-                                                           draw_lock=draw_lock))
-                    except Exception as exc:
-                        return self._send(500, {"ok": False, "error": "source read failed" if ctx.privacy else f"refresh failed: {exc}"})
-                finally:
-                    state["phase"] = None
-                    busy.release()
+                return self._send(*request_refresh())
             self._send(404, {"ok": False, "error": "not found"})
 
         def log_message(self, *a):
@@ -3941,17 +4620,42 @@ def serve(ctx, allow_remote=False):
         srv = ThreadingHTTPServer((ctx.host, ctx.port), H)
     port_box["port"] = srv.server_address[1]
     url = f"http://{ctx.host}:{srv.server_address[1]}/"
+    serving = threading.Event()
     info = ctx.data_dir / "history_server.json"
-    with usage_lock.write_lock(ctx.data_dir):
-        local_guard.write_token_file(token_file, token)
-        info.write_text(json.dumps({"pid": os.getpid(), "url": url, "token_file": str(token_file)}))
-    print(json.dumps({"ok": True, "url": url, "token_file": str(token_file)}), flush=True)
-    if not os.environ.get("USAGE_NO_AUTO_UPDATE_CHECK"):  # the tests set this: no git fetch of the real checkout
-        threading.Thread(target=update_auto_loop, daemon=True).start()
-    signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(SystemExit(0)))
-    try:
+
+    def _serve_loop():
+        serving.set()
         srv.serve_forever()
+
+    srv_thread = threading.Thread(target=_serve_loop, name="http-server", daemon=True)
+    try:
+        signal.signal(signal.SIGTERM, lambda *a: stop_ev.set())
+    except (ValueError, OSError):
+        pass
+    try:
+        srv_thread.start()
+        serving.wait(timeout=5)
+        with usage_lock.write_lock(ctx.data_dir):
+            local_guard.write_token_file(token_file, token)
+            tmp_info = info.with_name(info.name + f".{os.getpid()}.tmp")
+            tmp_info.write_text(json.dumps({"pid": os.getpid(), "url": url, "token_file": str(token_file)}), encoding="utf-8")
+            os.replace(tmp_info, info)
+        print(json.dumps({"ok": True, "url": url, "token_file": str(token_file)}), flush=True)
+        _submit_job("startup", read=False, wait=False)
+        threading.Thread(target=_render_worker, name="render-worker", daemon=True).start()
+        if not os.environ.get("USAGE_NO_AUTO_UPDATE_CHECK"):  # the tests set this: no git fetch of the real checkout
+            threading.Thread(target=update_auto_loop, daemon=True).start()
+        while not stop_ev.is_set() and srv_thread.is_alive():
+            stop_ev.wait(0.5)
+    except (KeyboardInterrupt, SystemExit):
+        pass
     finally:
+        stop_ev.set()
+        with q_cond:
+            q_cond.notify_all()
+        if srv_thread.is_alive():
+            srv.shutdown()
+            srv_thread.join(timeout=5)
         srv.server_close()
         local_guard.remove_token_file(token_file, token)
         try:
