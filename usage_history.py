@@ -2391,6 +2391,20 @@ UPDATE_STR = {  # "Check for updates" / "Update" (POST /api/update/check, /api/u
            "back_confirm": "Go back to the version you had before the last update ({v}) and restart the dashboard? Your data and settings are kept. You can update again later.",
            "back_running": "Rolling back… (about 1–3 minutes; the page reloads by itself)",
            "back_failed": "Could not roll back: {e}",
+           "discard": "Discard changes and update",
+           "discard_confirm": "Restore these program files to the released version, discarding your edits to them, then update and restart the dashboard?\n\n{files}\n\nOnly these files are restored. Your data folder and settings are kept.",
+           "discard_running": "Restoring files and updating… (about 1–3 minutes; the page reloads by itself)",
+           "discard_failed": "Could not discard the changes and update: {e}",
+           "discard_changed": "The list of changed files is different now. Please look at it again and press the button again.",
+           "discard_blocked": "Some changed files were added or renamed, so they cannot be restored automatically. Use the manual steps below.",
+           "guide_title": "How to update by hand",
+           "guide_win": "Open PowerShell in the dashboard folder (the folder that contains service.py) and run these lines one at a time:",
+           "guide_posix": "Open a terminal in the dashboard folder (the folder that contains service.py) and run these lines one at a time:",
+           "guide_files": "Changed files:",
+           "guide_warn": "The git checkout line discards your edits to the changed files: they go back to the released version. Your usage-data folder and usage_config.json are not touched. To keep your edits, copy those files somewhere safe first.",
+           "guide_more": "…and {n} more",
+           "copy": "Copy",
+           "copied": "Copied",
            "back_states": {"no_previous": "No previous version was saved.", "already_there": "This is already the previous version.",
                            "local_changes": "Program files in this folder were changed; roll back by hand (see the README) so your changes are not lost.",
                            "not_ancestor": "The saved version is not part of this folder's history; roll back by hand (see the README).",
@@ -2415,6 +2429,20 @@ UPDATE_STR = {  # "Check for updates" / "Update" (POST /api/update/check, /api/u
               "back_confirm": "要回到上次更新前的版本（{v}）並重新啟動儀表板嗎？你的資料和設定都會保留，之後還可以再更新。",
               "back_running": "正在回到上一版…（大約 1–3 分鐘，完成後頁面會自動重新整理）",
               "back_failed": "無法回到上一版：{e}",
+              "discard": "捨棄修改並更新",
+              "discard_confirm": "要把這些程式檔還原成正式版本（你對它們的修改會被捨棄），然後更新並重新啟動儀表板嗎？\n\n{files}\n\n只會還原這些檔案，你的資料資料夾和設定都會保留。",
+              "discard_running": "正在還原檔案並更新…（大約 1–3 分鐘，完成後頁面會自動重新整理）",
+              "discard_failed": "無法捨棄修改並更新：{e}",
+              "discard_changed": "被改過的檔案清單和剛才不一樣了，請再看一次，再按一次按鈕。",
+              "discard_blocked": "有些被改過的檔案是新增或改名的，無法自動還原，請照下面的手動步驟更新。",
+              "guide_title": "手動更新的步驟",
+              "guide_win": "在儀表板資料夾（有 service.py 的那個資料夾）開啟 PowerShell，一行一行執行：",
+              "guide_posix": "在儀表板資料夾（有 service.py 的那個資料夾）開啟終端機，一行一行執行：",
+              "guide_files": "被改過的檔案：",
+              "guide_warn": "git checkout 這一行會捨棄你對這些檔案的修改，它們會回到正式版本。usage-data 資料夾和 usage_config.json 不會被動到。想保留修改的話，請先把這些檔案複製到別的地方。",
+              "guide_more": "…還有 {n} 個",
+              "copy": "複製",
+              "copied": "已複製",
               "back_states": {"no_previous": "沒有存到上一版的紀錄。", "already_there": "目前已經是上一版。",
                               "local_changes": "這個資料夾裡的程式檔被改過；為了不蓋掉你的修改，請照 README 手動回復。",
                               "not_ancestor": "存下來的版本不在這個資料夾的歷史裡，請照 README 手動回復。",
@@ -2424,7 +2452,10 @@ UPDATE_STR = {  # "Check for updates" / "Update" (POST /api/update/check, /api/u
                 "not_git": "× zip", "no_git": "× git", "no_remote": "× git", "fetch_failed": "× ⇅", "local_changes": "× ✎",
                 "diverged": "× ⑂", "wrong_branch": "× ⑂", "git_error": "×", "cooldown": "⌛ {s}s", "busy": "↻ …",
                 "confirm": "⇪ ↻ ?", "updating": "↻ …", "slow": "× log", "failed": "×", "auto": "⇪ ⏱", "privacy": True,
-                "notes": "", "back": "⟲", "back_confirm": "⟲ {v} ?", "back_running": "⟲ …", "back_failed": "× {e}", "back_states": {}},
+                "notes": "", "back": "⟲", "back_confirm": "⟲ {v} ?", "back_running": "⟲ …", "back_failed": "× {e}", "back_states": {},
+                "discard": "✎ ⇪", "discard_confirm": "✎ ⇪ ↻ ? {n}", "discard_running": "↻ …", "discard_failed": "× {e}", "discard_changed": "✎ ?", "discard_blocked": "× ✎",
+                "guide_title": "", "guide_win": "", "guide_posix": "", "guide_files": "✎", "guide_warn": "", "guide_more": "+{n}",
+                "copy": "⧉", "copied": "✓"},
 }
 for _lg in LATIN_LANGS:
     MANUAL_STR[_lg] = _over_en(MANUAL_STR["en"], l10n.MANUAL[_lg])
@@ -2780,27 +2811,41 @@ if(key(cur,pat)!==P.default||!same(CR,D))go(cur,CR,false,pat);};})();"""
 # an "Update" button appears. The server also checks by itself about once a day (switch on the page,
 # GET /api/update/state shows the last result). "Update" (POST /api/update/apply) starts the updater, then
 # the page polls /api/status until a *new* server answers (different boot id) and reloads. Updating
-# itself only ever happens after a click.
+# itself only ever happens after a click. When program files were edited ("local_changes") the page shows the manual
+# steps for this computer (every line has a copy button) and "Discard changes and update" (POST /api/update/discard_apply,
+# after a confirmation that lists the files; the server recomputes the list and refuses if it changed).
 UPDATE_JS = """(function(){var $=id=>document.getElementById(id),S=JSON.parse($('updstr').textContent),
 TK=(document.querySelector('meta[name="usage-token"]')||{}).content||'',cb=$('updbtn'),gb=$('updgo'),um=$('umsg'),ur=$('urow'),
-ab=$('updauto'),al=$('updautol'),nb=$('updback'),nt=$('unotes'),prev=null,busy=false;
+ab=$('updauto'),al=$('updautol'),nb=$('updback'),nt=$('unotes'),dg=$('updforce'),gd=$('uguide'),prev=null,busy=false,lc=null;
 if(!/^https?:$/.test(location.protocol))return;
 function f(t,o){return String(t).replace(/\\{(\\w+)\\}/g,function(_,k){return o[k]!=null?o[k]:'';});}
-function say(t){um.textContent=t||'';ur.hidden=!t&&nt.hidden;}
+function say(t){um.textContent=t||'';ur.hidden=!t&&nt.hidden&&gd.hidden;}
 function notes(j){var t=(!S.privacy&&j&&typeof j.notes==='string')?j.notes.slice(0,3200):'';nt.textContent=t?S.notes+'\\n'+t:'';nt.hidden=!t;if(t)ur.hidden=false;}
 function post(p,b){return fetch(p,{method:'POST',headers:{'X-Usage-Token':TK,'Content-Type':'application/json'},body:b?JSON.stringify(b):''}).then(r=>r.json());}
 function newer(j){var l=j.latest||{};return f(S['new'],{h:l.hash||'',s:S.privacy?'':(l.subject||''),n:j.behind}).replace(/\\s+(\\(|（)/,' $1');}
-function show(j,quiet){gb.hidden=true;notes(j);var st=j.state||'git_error';
+function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
+function copy(t,b){function ok(){b.textContent=S.copied;setTimeout(function(){b.textContent=S.copy;},1500);}
+try{navigator.clipboard.writeText(t).then(ok,function(){fb(t,ok);});}catch(e){fb(t,ok);}}
+function fb(t,ok){try{var a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();document.execCommand('copy');document.body.removeChild(a);ok();}catch(e){}}
+function guide(j){gd.hidden=true;gd.textContent='';var m=j&&j.state==='local_changes'&&!S.privacy?j.manual:null;if(!m||!m.steps||!m.steps.length)return;
+gd.appendChild(el('summary','',S.guide_title));gd.appendChild(el('p','',m.windows?S.guide_win:S.guide_posix));
+var fl=el('ul','ufiles'),fs=(j.files||[]).slice(0,30);fs.forEach(function(x){fl.appendChild(el('li','',x));});
+if((j.files_total||0)>fs.length)fl.appendChild(el('li','',f(S.guide_more,{n:j.files_total-fs.length})));
+if(fs.length){gd.appendChild(el('p','',S.guide_files));gd.appendChild(fl);}
+m.steps.forEach(function(c){var r=el('div','ucmd'),b=el('button','btn ucopy',S.copy);b.type='button';b.onclick=function(){copy(c,b);};r.appendChild(el('code','',c));r.appendChild(b);gd.appendChild(r);});
+gd.appendChild(el('p','uwarn',S.guide_warn));gd.hidden=false;ur.hidden=false;}
+function show(j,quiet){gb.hidden=true;dg.hidden=true;lc=null;guide(null);notes(j);var st=j.state||'git_error';
 if(st==='behind'){say(newer(j));gb.hidden=false;return;}
 if(quiet&&st!=='local_changes'&&st!=='diverged')return;
 var m=S[st]||S.git_error;if((st==='local_changes'||st==='diverged')&&j.latest&&!S.privacy)m=newer(j)+' · '+m;
-say(m+(j.detail&&!S.privacy?' ('+j.detail+')':''));}
+if(st==='local_changes'){if(j.can_discard&&j.digest){lc=j;dg.hidden=false;}else if(j.files_total&&!S.privacy)m+=' '+S.discard_blocked;}
+say(m+(j.detail&&!S.privacy?' ('+j.detail+')':''));if(st==='local_changes')guide(j);}
 function load(){if(busy)return;fetch('/api/update/state',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.ok||busy)return;
 cb.hidden=false;al.hidden=false;ab.checked=!!j.auto;prev=j.previous||null;nb.hidden=!prev;if(j.auto&&j.result)show(j.result,true);}).catch(()=>{});}
 load();setInterval(load,1800000);
 ab.onchange=function(){ab.disabled=true;post('/api/update/settings',{auto:ab.checked}).then(j=>{ab.disabled=false;
 if(j.ok)ab.checked=!!j.auto;else{ab.checked=!ab.checked;say(j.error||S.git_error);}}).catch(()=>{ab.disabled=false;ab.checked=!ab.checked;});};
-cb.onclick=function(){cb.disabled=true;gb.hidden=true;say(S.checking);
+cb.onclick=function(){cb.disabled=true;gb.hidden=true;dg.hidden=true;guide(null);say(S.checking);
 post('/api/update/check').then(j=>{cb.disabled=false;
 if(j.error==='cooldown'){say(f(S.cooldown,{s:j.retry_in}));return;}
 if(j.error==='busy'){say(S.checking);return;}show(j,false);}).catch(()=>{cb.disabled=false;say(S.git_error);});};
@@ -2809,7 +2854,14 @@ post('/api/update/apply').then(j=>{if(!j.ok){gb.disabled=cb.disabled=false;
 say(j.error==='busy'?S.busy:f(S.failed,{e:S.privacy?'':(S[j.state]||j.error||'')}));return;}
 wait(j.boot,S.updating);})
 .catch(()=>{gb.disabled=cb.disabled=false;say(S.failed.replace('{e}',''));});};
-function wait(old,msg){busy=true;gb.hidden=cb.hidden=nb.hidden=true;nt.hidden=true;say(msg);var t0=Date.now();
+dg.onclick=function(){if(!lc)return;var fs=(lc.files||[]),l=fs.slice(0,30).map(function(x){return '  \\u2022 '+x;});if(fs.length>30||(lc.files_total||0)>fs.length)l.push('  '+f(S.guide_more,{n:(lc.files_total||fs.length)-Math.min(30,fs.length)}));
+if(!confirm(f(S.discard_confirm,{files:l.join('\\n'),n:lc.files_total})))return;dg.disabled=gb.disabled=cb.disabled=true;
+post('/api/update/discard_apply',{digest:lc.digest}).then(j=>{if(!j.ok){dg.disabled=gb.disabled=cb.disabled=false;
+if(j.error==='busy'){say(S.busy);return;}
+if(j.state){show(j,false);if(j.error==='changed'){um.textContent=S.discard_changed;ur.hidden=false;}return;}
+say(f(S.discard_failed,{e:S.privacy?'':(j.error||'')}));return;}
+wait(j.boot,S.discard_running);}).catch(()=>{dg.disabled=gb.disabled=cb.disabled=false;say(S.discard_failed.replace('{e}',''));});};
+function wait(old,msg){busy=true;gb.hidden=cb.hidden=nb.hidden=dg.hidden=gd.hidden=true;nt.hidden=true;say(msg);var t0=Date.now();
 (function poll(){if(Date.now()-t0>600000){say(S.slow);busy=false;cb.hidden=false;cb.disabled=false;return;}
 fetch('/api/status',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(s=>{if(s&&s.ok&&s.boot&&s.boot!==old){location.reload();return;}
 setTimeout(poll,3000);}).catch(()=>{setTimeout(poll,3000);});})();}
@@ -3467,6 +3519,9 @@ input,select{{background:{card};color:{tx};border:1px solid var(--bd);border-rad
 #ckr button.on,.btn{{border-color:var(--accent)}} .btn:disabled{{opacity:.6;cursor:wait}}
 .btn.primary{{background:var(--accent);color:var(--on-accent);border-color:var(--accent);padding:6px 18px}} .btn.primary:hover{{filter:brightness(1.1)}}
 .btn.updgo{{background:#A5F3FC;color:#06303A;border:2px solid #22D3EE;padding:6px 18px}} .btn.updgo:hover{{filter:brightness(1.06)}}
+.btn.updforce{{background:#FED7AA;color:#431407;border:2px solid #F97316;padding:6px 18px}} .btn.updforce:hover{{filter:brightness(1.06)}}
+.uguide{{flex:1 1 100%;padding:8px 12px;border:1px solid var(--bd);border-radius:8px;font-size:12.5px;line-height:1.5}} .uguide summary{{cursor:pointer;font-weight:700}} .uguide p{{margin:6px 0}} .uguide .uwarn{{color:var(--notice);font-weight:700}} .uguide ul.ufiles{{margin:2px 0 6px 18px;padding:0;overflow-wrap:anywhere}}
+.ucmd{{display:flex;align-items:center;gap:8px;margin:4px 0}} .ucmd code{{flex:1 1 auto;min-width:0;overflow-x:auto;white-space:pre;padding:4px 8px;border:1px solid var(--bd);border-radius:6px;font-size:12px}} .ucopy{{flex:none;padding:2px 10px}}
 .urow{{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 10px;font-size:13px}} .unotes{{flex:1 1 100%;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;color:{dim};font-size:12.5px;line-height:1.5}}
 .top .ver{{color:{dim};font-weight:400;letter-spacing:0;margin-left:6px}} .top .ver::after{{content:' · amber since 2026';color:#e8a33d;opacity:0;transition:opacity .5s;font-style:italic}} .top .ver:hover::after{{opacity:.5}} #umsg{{font-weight:700;color:{dim}}} #ckmsg,#rmsg,#mmsg{{color:var(--notice);font-weight:700}} [hidden]{{display:none!important}}
 .spin{{display:inline-block;width:12px;height:12px;border:2px solid var(--accent);border-top-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:6px}}
@@ -3500,7 +3555,8 @@ html[data-patterns="1"] .badge:not(.note)::before{{content:"▲ "}} .pal{{color:
 <label class="pal" id="offl">{html.escape(off_label)} <select id="offsel" class="offsel">{off_opts}</select></label><script>{OFFSET_JS}</script>{pick_html}</div>
 <div class="trow tact" id="tact">{act_html}<button class="btn" id="manualbtn" hidden>{html.escape(MS['btn'])}</button><button class="btn" id="notifybtn" hidden>{html.escape(LS['notify'])}</button><button class="btn primary" id="refresh" hidden>{html.escape(L['refresh'])}</button><span id="rmsg" role="status" aria-live="polite"></span>
 <span class="ugrp" id="ugrp"><button class="btn" id="updbtn" hidden>{html.escape(US['btn'])}</button><button class="btn" id="updback" hidden>{html.escape(US['back'])}</button></span><span class="agrp" id="agrp"><label class="pal" id="updautol" hidden><input type="checkbox" id="updauto"> {html.escape(US['auto'])}</label>{gh_link_html("numeric" if ctx.privacy else ctx.lang)}</span></div></div></div>
-<div id="urow" class="urow" hidden><span id="umsg"></span><button class="btn updgo" id="updgo" hidden>{html.escape(US['go'])}</button>
+<div id="urow" class="urow" hidden><span id="umsg"></span><button class="btn updgo" id="updgo" hidden>{html.escape(US['go'])}</button><button class="btn updforce" id="updforce" hidden>{html.escape(US['discard'])}</button>
+<details id="uguide" class="uguide" open hidden></details>
 <div id="unotes" class="unotes" role="region" aria-label="{html.escape(US['notes'] or US['go'])}" hidden></div></div>
 <form id="manualform" class="ckform" hidden><label>{html.escape(MS['pct'])} <input id="mpct" type="number" min="0" max="200" step="0.1" required style="width:6em"> <span class="sub">{html.escape(MS.get('pct_note', ''))}</span></label>
 <label>{html.escape(MS['reset'])} <input id="mreset" maxlength="64" placeholder="{html.escape(MS['reset_ph'])}" style="width:22em"></label>
@@ -4141,7 +4197,7 @@ def serve(ctx, allow_remote=False, stop_event=None):
         return 200, {"ok": True, "checkin": r}
 
     WRITE_PATHS = ("/api/checkin", "/api/refresh", "/api/manual", "/api/update/check", "/api/update/apply", "/api/update/settings",
-                   "/api/update/rollback", "/api/palette/render", "/api/patterns", "/api/display-offset", "/api/forecast-sensitivity", "/api/lang", "/api/tz", "/api/anim", "/api/mascot", "/api/seasonal", "/api/interval")
+                   "/api/update/rollback", "/api/update/discard_apply", "/api/palette/render", "/api/patterns", "/api/display-offset", "/api/forecast-sensitivity", "/api/lang", "/api/tz", "/api/anim", "/api/mascot", "/api/seasonal", "/api/interval")
 
     def pick_setting(key, d):
         """POST /api/lang {"lang": "auto"|"zh-TW"|"zh-CN"|"en"|"ja"|"ko"|"numeric"|"id"|"de"|"es"|"fr"|"pt"} or /api/tz {"tz": "auto"|<IANA zone>}:
@@ -4258,8 +4314,16 @@ def serve(ctx, allow_remote=False, stop_event=None):
                 r["notes"] = self_update.changelog_since(HERE)
             except Exception:
                 r["notes"] = ""
-        if ctx.privacy:  # commit subjects and git messages may name services: hash and counts only
+        if r.get("state") == "local_changes" and not ctx.privacy and r.get("files"):
+            # the manual steps for this computer (PowerShell or a POSIX shell), built here from the file names git reported
+            r["manual"] = {"windows": os.name == "nt", "steps": self_update.manual_steps(r["files"], os.name == "nt")}
+        if r.get("state") != "local_changes":
+            for k in ("files", "files_total", "can_discard", "blocked", "digest"):
+                r.pop(k, None)
+        if ctx.privacy:  # commit subjects, git messages and file names may name services: hash and counts only
             r["detail"] = ""
+            r.pop("files", None)
+            r.pop("blocked", None)
             if r.get("latest"):
                 r["latest"] = {"hash": r["latest"].get("hash"), "subject": ""}
         return r
@@ -4356,6 +4420,41 @@ def serve(ctx, allow_remote=False, stop_event=None):
                 return 500, {"ok": False, "error": "could not start the updater"}
             state["updating"] = True
             return 200, {"ok": True, "boot": boot, "behind": r.get("behind"), "log": "update.log"}
+        except Exception as exc:
+            return 500, {"ok": False, "error": "updater failed" if ctx.privacy else f"could not start the updater: {exc}"}
+        finally:
+            upd_lock.release()
+
+    def update_discard(client_ip, d):
+        """POST /api/update/discard_apply {"digest": ...} -> start the detached updater in discard mode: stop, restore only
+        the tracked files git reports as modified (recomputed by the updater, never taken from this request), pull
+        --ff-only, install, start. Same guards as /api/update/apply; only in state ``local_changes``. The digest is the
+        fingerprint of the file list the page showed; if the list changed since, nothing starts (409 "changed")."""
+        import self_update
+        if ctx.host not in ("127.0.0.1", "localhost", "::1") or client_ip not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            return 403, {"ok": False, "error": "updates can only be started from this computer"}
+        digest = d.get("digest")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{16}", digest):
+            return 400, {"ok": False, "error": "digest required"}
+        if not upd_lock.acquire(blocking=False):
+            return 409, {"ok": False, "error": "busy"}
+        try:
+            if state["updating"] or self_update.updater_busy(ctx.data_dir):
+                return 409, {"ok": False, "error": "busy"}
+            r = self_update.check(HERE, fetch=False)  # uses what the last check fetched
+            if r.get("state") != "local_changes":
+                return 409, dict(update_public(r), ok=False, error=r.get("state"))
+            if not r.get("can_discard"):
+                return 409, dict(update_public(r), ok=False, error="cannot_discard")
+            if r.get("digest") != digest:
+                return 409, dict(update_public(r), ok=False, error="changed")
+            cfg = str(Path(ctx.cfg_path).resolve()) if ctx.cfg_path else None
+            if not ctx.port:
+                (ctx.data_dir / "update.port").write_text(str(port_box["port"]), encoding="utf-8")
+            if not self_update.spawn(HERE, ctx.data_dir, cfg, wait_pid=os.getpid(), discard=True):
+                return 500, {"ok": False, "error": "could not start the updater"}
+            state["updating"] = True
+            return 200, {"ok": True, "boot": boot, "files": r.get("files_total"), "log": "update.log"}
         except Exception as exc:
             return 500, {"ok": False, "error": "updater failed" if ctx.privacy else f"could not start the updater: {exc}"}
         finally:
@@ -4529,6 +4628,15 @@ def serve(ctx, allow_remote=False, stop_event=None):
                 return self._send(*update_check())
             if u.path == "/api/update/apply":
                 return self._send(*update_apply(self.client_address[0]))
+            if u.path == "/api/update/discard_apply":
+                try:
+                    n = local_guard.content_length(self.headers); raw = self.rfile.read(min(n, 1000)).decode("utf-8") if n else ""
+                    d = json.loads(raw or "{}")
+                except Exception:
+                    return self._send(400, {"ok": False, "error": "bad json"})
+                if not isinstance(d, dict):
+                    return self._send(400, {"ok": False, "error": "bad json"})
+                return self._send(*update_discard(self.client_address[0], d))
             if u.path == "/api/update/rollback":
                 return self._send(*update_rollback(self.client_address[0]))
             if u.path == "/api/palette/render":

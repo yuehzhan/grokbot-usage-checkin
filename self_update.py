@@ -13,6 +13,12 @@ Used by the page's "Check for updates" / "Update" buttons (``usage_history.py se
 
 Only fast-forwards: no force, no stash. ``usage-data/`` is gitignored and never touched.
 
+When program files in the folder were edited (state ``local_changes``) the page cannot update by itself. It shows the
+exact manual steps (``manual_steps``) and a "Discard changes and update" button: ``run(..., discard=True)`` stops the
+dashboard, restores *only* the tracked files git reports as modified (recomputed by the updater, never taken from the
+page) with ``git checkout HEAD -- <files>``, then continues like a normal update. Untracked files, ``usage-data/`` and
+``usage_config.json`` are never touched; no ``reset --hard``, ``clean`` or ``stash``.
+
 Before an update the current commit and version are saved to ``<data_dir>/update_prev.json`` (local, not in
 git). ``rollback`` (the page's "Roll back to previous version") moves the ``main`` branch back to that commit
 with ``git reset --keep`` -- still on ``main``, no detached HEAD, so the next update is a normal fast-forward
@@ -26,13 +32,15 @@ The *check* runs by itself about once a day unless ``"update_check": "off"`` (or
 an *update* only happens when someone presses the button.
 
     python self_update.py check  [--no-fetch]
-    python self_update.py run    --data-dir DIR [--config FILE] [--wait-pid PID] [--rollback]   # what the buttons start
+    python self_update.py run    --data-dir DIR [--config FILE] [--wait-pid PID] [--rollback | --discard]   # what the buttons start
     python self_update.py previous --data-dir DIR   # the commit "Roll back" would return to
 """
 import argparse
 import json
 import os
+import hashlib
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -44,7 +52,7 @@ import proc_util  # noqa: E402
 
 REMOTE, BRANCH = "origin", "main"
 FETCH_TIMEOUT = 20
-STEP_TIMEOUT = {"stop": 120, "pull": 120, "install": 900, "start": 180}
+STEP_TIMEOUT = {"stop": 120, "discard": 120, "pull": 120, "install": 900, "start": 180}
 LOCK_NAME, LOG_NAME = "update.lock", "update.log"
 LOG_MAX_BYTES = 500_000
 
@@ -122,10 +130,74 @@ def _same_path(a, b):
         return False
 
 
+# ------------------------------------------------------------------ discard local edits (manual steps / one-click)
+DISCARD_MAX_FILES = 200
+_UNSAFE_NAME_RE = re.compile(r"[\x00-\x1f\x7f\\*?\[\ud800-\udfff]")
+
+
+def _safe_name(name):
+    """A repo-relative path git reported, safe to show and to pass after ``--``: no control characters, backslashes,
+    glob characters or odd bytes, no leading ``:`` (pathspec magic), not absolute, no ``..`` or ``.git`` component."""
+    if not name or len(name) > 260 or _UNSAFE_NAME_RE.search(name):
+        return False
+    if name.startswith(("/", ":")) or re.match(r"^[A-Za-z]:", name):
+        return False
+    return not any(part in ("", ".", "..", ".git") for part in name.split("/"))
+
+
+def files_digest(files):
+    """Short fingerprint of a file list; the page sends it back so the server can tell the list it showed is still right."""
+    return hashlib.sha256("\0".join(sorted(files)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
+def discard_plan(repo, files=None, git_bin="git"):
+    """What "Discard changes and update" would restore, recomputed from git (never from the page):
+    ``{"files", "files_total", "can_discard", "blocked", "digest"}``. ``files`` are the tracked files that really differ
+    from HEAD (line-ending-only differences are not edits). ``blocked`` are those that cannot be restored with
+    ``git checkout HEAD -- file``: not a regular file in HEAD (staged new / renamed files, links, submodules) or an
+    odd name. ``can_discard`` needs at least one file, none blocked and at most ``DISCARD_MAX_FILES``."""
+    if files is None:
+        files, _ = changed_files(repo, git_bin=git_bin)
+    files = sorted(set(files))
+    modes = {}
+    for ent in git_bytes(repo, "ls-tree", "-r", "-z", "HEAD", git_bin=git_bin).split(b"\0"):
+        meta, _, name = ent.partition(b"\t")
+        if name and meta.split():
+            modes[name.decode("utf-8", "surrogateescape")] = meta.split()[0].decode("ascii", "replace")
+    blocked = [f for f in files if not _safe_name(f) or modes.get(f) not in ("100644", "100755")]
+    return {"files": files[:DISCARD_MAX_FILES], "files_total": len(files), "can_discard": bool(files) and not blocked
+            and len(files) <= DISCARD_MAX_FILES, "blocked": blocked[:DISCARD_MAX_FILES], "digest": files_digest(files)}
+
+
+def _quote(name, windows):
+    if re.fullmatch(r"[A-Za-z0-9_./+@%=,:-]+", name):
+        return name
+    return "'" + name.replace("'", "''") + "'" if windows else shlex.quote(name)
+
+
+def manual_steps(files, windows=None):
+    """The commands to update by hand when program files were edited, for PowerShell (``windows``) or a POSIX shell.
+    Run from the dashboard folder. The checkout line restores the listed files to the released version (discarding the
+    edits). ``HEAD`` makes it also undo staged edits, which a plain ``git checkout --`` would keep."""
+    windows = os.name == "nt" if windows is None else windows
+    names = " ".join(_quote(f, windows) for f in files)
+    if windows:
+        ps = "powershell -ExecutionPolicy Bypass -File "
+        return [ps + r".\stop.ps1", f"git checkout HEAD -- {names}", "git pull --ff-only", ps + r".\install.ps1", ps + r".\start.ps1"]
+    return ["python3 service.py stop", f"git checkout HEAD -- {names}", "git pull --ff-only",
+            "python3 -m pip install -r requirements.txt", "python3 service.py start"]
+
+
+def discard_argv(repo, files, git_bin="git"):
+    """The one restore command the updater runs. ``--literal-pathspecs``: a name is a path, never pathspec magic."""
+    return [git_bin, "--literal-pathspecs", "-C", str(repo), "checkout", "HEAD", "--"] + list(files)
+
+
 def check(repo=HERE, fetch=True, git_bin="git", remote=REMOTE, branch=BRANCH, fetch_timeout=FETCH_TIMEOUT):
     """{"ok", "state", "can_update", "behind", "ahead", "head", "latest": {"hash", "subject"}, "detail"}.
 
-    ``ok`` is False only when the check itself could not run (not a git checkout, no git, offline...)."""
+    ``ok`` is False only when the check itself could not run (not a git checkout, no git, offline...).
+    ``local_changes`` also carries ``files`` / ``files_total`` / ``can_discard`` / ``blocked`` / ``digest`` (see ``discard_plan``)."""
     repo = Path(repo)
     out = {"ok": False, "state": GIT_ERROR, "can_update": False, "behind": 0, "ahead": 0, "head": None,
            "latest": None, "detail": ""}
@@ -168,7 +240,8 @@ def check(repo=HERE, fetch=True, git_bin="git", remote=REMOTE, branch=BRANCH, fe
             return dict(out, state=DIVERGED, detail=f"{ahead} local commit(s) not on {remote}/{branch}")
         files, eol_only = changed_files(repo, git_bin=git_bin)  # staged + unstaged, tracked files
         if files:
-            return dict(out, state=LOCAL_CHANGES, detail="changed: " + ", ".join(files[:5]) + (" …" if len(files) > 5 else ""))
+            dp = discard_plan(repo, files, git_bin=git_bin)
+            return dict(out, state=LOCAL_CHANGES, detail="changed: " + ", ".join(files[:5]) + (" …" if len(files) > 5 else ""), **dp)
         if eol_only:  # line endings only (not a real edit): the updater clears these before pulling
             out["eol_only"] = eol_only
         return dict(out, state=BEHIND, can_update=True)
@@ -561,8 +634,9 @@ def _wait_gone(pid, timeout, say):
         proc_util.terminate(pid)
 
 
-def run(repo, data_dir, config=None, wait_pid=None, runner=None, delay=2.0, rollback=False):
-    """The detached updater (``rollback=True``: back to the commit in update_prev.json). Returns True when every
+def run(repo, data_dir, config=None, wait_pid=None, runner=None, delay=2.0, rollback=False, discard=False):
+    """The detached updater (``rollback=True``: back to the commit in update_prev.json; ``discard=True``: first restore the
+    edited program files, see ``discard_plan``). Returns True when every
     step worked. ``runner(argv, timeout, say, cwd)`` is for tests."""
     repo, data_dir = Path(repo), Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -575,7 +649,7 @@ def run(repo, data_dir, config=None, wait_pid=None, runner=None, delay=2.0, roll
     lock.write_text(str(os.getpid()), encoding="utf-8")
     ok = True
     try:
-        say(f"{'rollback' if rollback else 'update'} started (pid {os.getpid()}, folder {repo})")
+        say(f"{'rollback' if rollback else 'discard-and-update' if discard else 'update'} started (pid {os.getpid()}, folder {repo})")
         svc = {}
         try:
             svc = json.loads((data_dir / "service.json").read_text(encoding="utf-8"))
@@ -592,6 +666,8 @@ def run(repo, data_dir, config=None, wait_pid=None, runner=None, delay=2.0, roll
         if not runner(steps["stop"], STEP_TIMEOUT["stop"], say, repo):
             say("stop reported a problem; continuing")
         _wait_gone(wait_pid, 30, say)
+        if discard and not rollback:
+            _discard(repo, runner, say)
         pre = rollback_check(repo, data_dir) if rollback else check(repo, fetch=False)
         eol = _EolOverride(repo, pre.get("eol_only") or [], say)
         pulled = tried = False
@@ -681,6 +757,28 @@ def run(repo, data_dir, config=None, wait_pid=None, runner=None, delay=2.0, roll
     return ok
 
 
+def _discard(repo, runner, say):
+    """Restore the tracked files git reports as modified (recomputed here, only in state ``local_changes``).
+    A failure is logged; the update then refuses as usual and the dashboard is started again."""
+    try:
+        pre = check(repo, fetch=False)
+        if pre.get("state") != LOCAL_CHANGES:
+            say(f"nothing to discard (state: {pre.get('state')}); continuing")
+            return False
+        if not pre.get("can_discard"):
+            say("not discarding: some changed files cannot be restored automatically: " + ", ".join(pre.get("blocked") or pre.get("files") or []))
+            return False
+        files = pre["files"]
+        say(f"discarding your edits to {len(files)} program file(s): " + ", ".join(files))
+        if not runner(discard_argv(repo, files), STEP_TIMEOUT["discard"], say, repo):
+            say("ERROR: restoring the files failed")
+            return False
+        return True
+    except (GitError, OSError) as exc:
+        say(f"  discard failed: {exc}")
+        return False
+
+
 def _record(repo, data_dir, say):
     try:
         rec = record_previous(repo, data_dir)
@@ -709,11 +807,11 @@ def _popen_detached(argv, cwd):
     return subprocess.Popen(argv, **kw)
 
 
-def spawn(repo, data_dir, config=None, wait_pid=None, python=None, rollback=False):
+def spawn(repo, data_dir, config=None, wait_pid=None, python=None, rollback=False, discard=False):
     """Start the updater through a short-lived launcher, so it is no child of the server: ``stop`` on
     Windows ends the whole process tree (taskkill /T) and must not take the updater with it."""
     args = ["--repo", str(repo), "--data-dir", str(data_dir)] + (["--config", str(config)] if config else []) \
-        + (["--wait-pid", str(wait_pid)] if wait_pid else []) + (["--rollback"] if rollback else [])
+        + (["--wait-pid", str(wait_pid)] if wait_pid else []) + (["--rollback"] if rollback else []) + (["--discard"] if discard else [])
     p = _popen_detached([python or sys.executable, str(Path(__file__).resolve()), "launch"] + args, repo)
     try:
         p.wait(timeout=20)
@@ -726,12 +824,15 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Check for a newer version / update in place (fast-forward only).")
     p.add_argument("cmd", choices=["check", "run", "launch", "previous"])
     p.add_argument("--rollback", action="store_true", help="run: go back to the version saved before the last update")
+    p.add_argument("--discard", action="store_true", help="run: first restore the edited program files (git checkout HEAD -- files)")
     p.add_argument("--repo", default=str(HERE))
     p.add_argument("--data-dir", dest="data_dir")
     p.add_argument("--config")
     p.add_argument("--wait-pid", dest="wait_pid", type=int)
     p.add_argument("--no-fetch", action="store_true")
     a = p.parse_args(argv)
+    if a.rollback and a.discard:
+        p.error("--rollback and --discard cannot be combined")
     if a.cmd == "check":
         print(json.dumps(check(a.repo, fetch=not a.no_fetch), ensure_ascii=False))
         return
@@ -741,11 +842,11 @@ def main(argv=None):
         print(json.dumps(rollback_check(a.repo, a.data_dir), ensure_ascii=False))
         return
     rest = ["--repo", a.repo, "--data-dir", a.data_dir] + (["--config", a.config] if a.config else []) \
-        + (["--wait-pid", str(a.wait_pid)] if a.wait_pid else []) + (["--rollback"] if a.rollback else [])
+        + (["--wait-pid", str(a.wait_pid)] if a.wait_pid else []) + (["--rollback"] if a.rollback else []) + (["--discard"] if a.discard else [])
     if a.cmd == "launch":
         _popen_detached([sys.executable, str(Path(__file__).resolve()), "run"] + rest, a.repo)
         return
-    sys.exit(0 if run(a.repo, a.data_dir, a.config, a.wait_pid, rollback=a.rollback) else 1)
+    sys.exit(0 if run(a.repo, a.data_dir, a.config, a.wait_pid, rollback=a.rollback, discard=a.discard) else 1)
 
 
 if __name__ == "__main__":

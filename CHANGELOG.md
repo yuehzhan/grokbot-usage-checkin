@@ -6,6 +6,22 @@ MAJOR for changes that need you to do something, MINOR for new features, PATCH f
 The current version is in the `VERSION` file and shown small at the top of the page.
 The changelog is kept in English only; [CHANGELOG.zh-TW.md](CHANGELOG.zh-TW.md) is no longer updated.
 
+## [1.15.0] - 2026-12-06
+
+### Added
+- **Update steps when program files were edited.** When a new version is out but program files in the folder were changed, the
+  page no longer stops at "update manually". Under the message it now shows the exact commands for your system (PowerShell on
+  Windows, a shell on macOS/Linux; detected by the server), one per line with a **Copy** button, the list of changed files, and a
+  plain warning that the `git checkout` line discards your edits to those files. In privacy mode the steps and file names are not shown.
+- **Discard changes and update** button (only in that situation: not when you have your own commits, are not on `main`, or a
+  changed file was added or renamed). It asks first and lists the files, then stops the dashboard, restores only the tracked files
+  git reports as modified, pulls (`--ff-only`), reinstalls and starts again, logging to `update.log`. The new endpoint
+  `POST /api/update/discard_apply` has the same protections as `/api/update/apply` (token, loopback only, `409` while an update
+  runs or when the state is no longer `local_changes`). The server recomputes the file list itself and refuses (`409 changed`) if it
+  differs from the list you confirmed; the page never sends file names. Untracked files, `usage-data/` and `usage_config.json` are
+  never touched, and there is no `reset --hard`, `clean` or `stash`. If a step fails the dashboard is started again anyway.
+- The button and the guide are translated into every page language (English, 繁體中文, Español, Português, Français, Deutsch, Bahasa Indonesia).
+
 ## [1.14.0] - 2026-12-05
 
 ### Added

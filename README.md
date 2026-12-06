@@ -178,8 +178,33 @@ to PATH"). No administrator rights. Everything stays on your PC; the page listen
    - This needs an install made with `git clone`. A ZIP install cannot update itself: download the new ZIP by hand
      (or reinstall with `git clone` and move your `usage-data` folder over).
    - It only does a plain `git pull --ff-only`. If you changed program files in the folder, or have your own
-     commits, it says so and does not update; use the commands below. Each step is written to
-     `usage-data\update.log`. If a step fails, the dashboard is started again anyway.
+     commits, it says so and does not update by itself (see **If program files were edited** below). Each step is
+     written to `usage-data\update.log`. If a step fails, the dashboard is started again anyway.
+   - **If program files were edited** (the page says *program files in this folder were changed* and lists them, e.g.
+     `changed: service.py, start.ps1`): there is no **Update** button, so your edits are never overwritten without you
+     deciding. The page shows two ways forward:
+     - **How to update by hand:** the exact commands for your system (PowerShell on Windows, a shell on macOS/Linux),
+       one per line with a **Copy** button, plus the list of changed files. Run them from the dashboard folder (the one
+       that contains `service.py`):
+       ```powershell
+       powershell -ExecutionPolicy Bypass -File .\stop.ps1
+       git checkout HEAD -- <the changed files>
+       git pull --ff-only
+       powershell -ExecutionPolicy Bypass -File .\install.ps1
+       powershell -ExecutionPolicy Bypass -File .\start.ps1
+       ```
+       On macOS/Linux: `python3 service.py stop`, the same `git checkout` and `git pull --ff-only` lines,
+       `python3 -m pip install -r requirements.txt`, `python3 service.py start`.
+       **The `git checkout` line throws away your edits to those files** (they go back to the released version;
+       copy them somewhere first if you want to keep them). Only the files listed are touched.
+     - **Discard changes and update** button: does the same for you. It asks for confirmation with the list of files,
+       then stops the dashboard, restores *only* the tracked files git reports as modified (the list is recomputed on
+       the server at that moment, never taken from the page), runs `git pull --ff-only origin main`, reinstalls and
+       starts again, logging every step to `usage-data\update.log`. It is offered only in this situation: not when you
+       have your own commits, are not on `main`, or when a changed file was added or renamed (those cannot be restored
+       automatically, so the manual steps are shown instead). Untracked files, `usage-data\` and `usage_config.json`
+       are never touched, and it never uses `reset --hard`, `clean` or `stash`. If a step fails the dashboard is started
+       again anyway. In privacy mode the button is shown with symbols and the file names are not shown.
    - By hand (always works):
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\stop.ps1
@@ -729,6 +754,7 @@ cat usage-data/history_server.json             # {"url": "http://127.0.0.1:PORT/
 | `/api/update/state` | GET | Read-only: `auto` (the switch), `result` (last check, same fields as above, or `null`) and `checked_at`. Never runs git. |
 | `/api/update/settings` | POST | Turn the automatic check on/off: JSON `{"auto": false}` (token required). Saved to `usage_config.json` (`update_check`), or to `<data_dir>/update_check.json` when there is no config file. |
 | `/api/update/apply` | POST | Start the updater (token required, loopback clients only, only when the last check said `behind`). It runs detached: stop → `git pull --ff-only origin main` → install (Windows: `install.ps1`; elsewhere `pip install -r requirements.txt` with the same Python, only when `requirements.txt` changed) → start, logging to `<data_dir>/update.log`. Never forces, resets or touches the data folder; your `usage_config.json` is kept as it was. If a step fails it still starts the dashboard. `409` when an update is already running or the check no longer allows it. |
+| `/api/update/discard_apply` | POST | "Discard changes and update": for the state `local_changes` only (program files edited). JSON `{"digest": "<16 hex>"}` = the fingerprint of the file list the page showed (`digest` in the check result); no paths are accepted. Token required, loopback clients only. Starts the detached updater: stop → `git checkout HEAD -- <only the tracked files git reports as modified, recomputed by the updater>` → `git pull --ff-only origin main` → install → start, logging to `<data_dir>/update.log`. Never touches untracked files, the data folder or `usage_config.json`; no `reset --hard`, `clean` or `stash`. If a step fails it still starts the dashboard. `400` for a missing/invalid `digest`; `409` with `error` = `busy` (an update is running), `changed` (the file list differs from the one shown; the body carries the new list), `cannot_discard` (a changed file was added/renamed, so it cannot be restored automatically) or the current state (`behind`, `diverged`, `wrong_branch`, …). The check result in `local_changes` carries `files`, `files_total`, `can_discard`, `blocked`, `digest` and `manual` (`windows` + the `steps` shown on the page); in privacy mode `files`, `blocked` and `manual` are left out. |
 | `/api/checkin` | POST | Check in / start / end a session (token required, see below). `GET` returns `405`. |
 | `/api/checkins` | GET | Sessions grouped by day plus per-category summary; same filters as search. |
 | `/api/checkins/search` | GET | Read-only search (see below). |
