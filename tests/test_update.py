@@ -293,6 +293,23 @@ class LineEndingTests(unittest.TestCase):
             self.assertEqual(g(repo, "config", "--local", "--get", "core.autocrlf"), "false")
 
 
+@unittest.skipIf(shutil.which("git") is None, "git not installed")
+class IndexLineEndingTests(unittest.TestCase):
+    """A text file stored with CRLF in the index (what a GitHub web upload can do) makes every Windows clone
+    list that file as modified. ``git ls-files --eol`` must not report ``i/crlf``."""
+
+    def test_no_tracked_file_has_crlf_in_the_index(self):
+        if not (Path(ROOT) / ".git").exists():
+            self.skipTest("not a git checkout")
+        r = subprocess.run(["git", "ls-files", "--eol"], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            self.skipTest("not a git checkout")
+        bad = [line for line in r.stdout.splitlines() if "i/crlf" in line]
+        self.assertEqual(bad, [], "tracked file(s) stored with CRLF in the index; run git add --renormalize:\n"
+                         + "\n".join(bad))
+
+
+
 class PlanTests(unittest.TestCase):
     def test_only_fast_forward(self):
         for win in (True, False):
