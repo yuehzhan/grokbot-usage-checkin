@@ -6,6 +6,16 @@ MAJOR for changes that need you to do something, MINOR for new features, PATCH f
 The current version is in the `VERSION` file and shown small at the top of the page.
 The changelog is kept in English only; [CHANGELOG.zh-TW.md](CHANGELOG.zh-TW.md) is no longer updated.
 
+## [1.15.1] - 2026-12-06
+
+### Fixed
+- **Windows: start.ps1 is no longer listed as a local edit.** The file had been stored with Windows line endings (CRLF)
+  while the repository keeps `.ps1` files as LF, so every Windows checkout showed `start.ps1` as modified even though the
+  text was the same. A manual `git checkout` or the **Discard changes and update** button could not clear that (the file
+  stayed marked modified), and a plain `git pull` would refuse. The file is now stored as LF. If you are already on 1.15.0
+  and this is the only "change", the page already treats line-ending-only differences as not an edit and will show
+  **Update** — press it once to get this fix. After that, git itself reports a clean folder too.
+
 ## [1.15.0] - 2026-12-06
 
 ### Added
