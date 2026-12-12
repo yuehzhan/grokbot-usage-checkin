@@ -398,8 +398,18 @@ colouring, the weekly HUD and history charts, the ledger line); `samples.csv`, t
 raw, and differences between two readings (check-in start/end, the clock dial's hourly increases) are unchanged
 because the offset cancels. Shown values never go below 0, and a small `(+1)` next to the main % shows that an offset
 is on. The choice is saved in `usage_config.json` (or `<data_dir>/page_settings.json`) and in the browser
-(`usage.displayOffset`); changing it redraws the charts (the offset is part of the image cache key, e.g.
-`history/pal/orange-teal-o+1/`).
+(`usage.displayOffset`). Changing it applies in the browser without reloading and without an "applying" wait: the
+numbers, the ring, the progress bar, the ledger line and the weekly tables are recomputed from the raw values right in
+the page, and the ring sweeps from the old value to the new one. The charts are still pictures drawn by the server, so the
+page swaps in the picture set for the new offset (the offset is part of the image folder name, e.g.
+`history/pal/orange-teal-o+1/`). To make that swap instant too, the page asks the server in the background to draw the
+other four offsets while the page is open and idle (about 4 extra chart renders after each data refresh; they never block
+a menu change). The checkbox right after the menu (**Pre-draw the other offsets’ charts**, setting `offset_warmup`,
+on by default) turns this background drawing off; it is saved like the other page settings (`usage_config.json` or
+`<data_dir>/page_settings.json`, and `usage.offsetWarmup` in the browser) and applies at once, without reloading. While
+it is off the page sends no background requests and the server ignores any it still receives. If you switch to an offset before its pictures are drawn, a small dot shows next to the menu until they are
+ready, and the numbers are correct from the first moment. The save to `usage_config.json` / `page_settings.json` happens
+in the background; if it fails, the menu goes back to the saved value.
 
 **Forecast sensitivity** (`forecast_sensitivity`, menu after **Time zone**; zh-TW 「預估靈敏度」): how quickly the projection (gauge, Projected card,
 "runs out in" label, dashed line, summary) follows your recent pace. **Standard** (default, last 24 h, up to half weight; identical to earlier
@@ -414,14 +424,13 @@ labels, reset and period dates are redrawn; a non-auto choice is part of the ima
 and never change the stored CSV/JSON data. An explicit `--lang` / `--tz` flag still wins and the menu is disabled. With
 only `page_settings.json`, week files keep using the CLI/config zone (machine local otherwise), so the menu changes
 what is shown, not how weeks are filed. The Avg / Day and Projected cards always show ▲ / ▼, in a small tag next to
-the number. All percentages, including the 24-hour spike notice, are shown as `%`. While a menu change is being
-applied the page shows **Applying…**, updates the shown numbers at once (offset) and swaps in the redrawn charts when
-they are ready.
+the number. All percentages, including the 24-hour spike notice, are shown as `%`. While a language, time zone, palette
+or pattern change is being applied the page shows **Applying…**, and swaps in the redrawn charts when they are ready. The
+display offset is the exception: it applies at once (see above).
 
 **Gauge animation** (menu next to **Time zone**: Off / Once / Continuous, default Once; config key `anim` =
 `"off"` | `"once"` | `"continuous"`, flag `--anim`, browser key `usage.anim`, endpoint `POST /api/anim` with the same
-token and Host/Origin checks as `/api/lang`). On page open, refresh and display-offset change the ring sweeps from 0 to
-the value with a small overshoot and settles (about 1 s) while the big % counts up and the progress bar fills in step.
+token and Host/Origin checks as `/api/lang`). On page open and refresh the ring sweeps from 0 to the value (when the display offset changes, from the old value to the new one) with a small overshoot and settles (about 1 s) while the big % counts up and the progress bar fills in step.
 Continuous then keeps a tiny idle jitter on the ring's leading edge; the numbers never move.
 It is an HTML/SVG/CSS overlay on the served page (geometry from `history/week-current.json`), CSS transforms and
 opacity only, paused while the tab is hidden; the PNG itself is unchanged, so static exports stay still. With the
@@ -1234,6 +1243,7 @@ python3 -m unittest discover -s tests -p "test_security.py" -v
 | `custom_colors` | (none) | With `"palette": "custom"`: `{"under": "#RRGGBB", "over": "#RRGGBB"}`. |
 | `patterns` | `false` | **Add patterns**: hatching, dashed over-line and ▲/▼ on charts and badges, for any palette. Set by the page checkbox too. |
 | `display_offset` | `0` | Whole number −2…+2 added to the shown weekly % (clamped; `1` matches the desktop app's rounding). Stored data stays raw. Set by the page menu too. |
+| `offset_warmup` | `true` | Draw the other display offsets' charts in the background while the page is open, so switching the offset swaps the charts at once. `false` turns it off. Set by the page checkbox too. |
 | `forecast_sensitivity` | `"standard"` | `"standard"` (last 24 h), `"sensitive"` (last 12 h) or `"very_sensitive"` (last 6 h): how quickly the projection follows recent usage. Set by the page menu too. |
 | `over_color`, `under_color`, `baseline_color` | `null` | Optional single-colour overrides for `chart_hud.py` (hex); `null` = take it from the palette. |
 | `render_all_palettes` | `false` | `true` = draw every palette's history/clock PNGs on every refresh (instant switching, slower refreshes). `false` = draw other palettes only when the page asks, then reuse them until the next refresh. |

@@ -6,6 +6,33 @@ MAJOR for changes that need you to do something, MINOR for new features, PATCH f
 The current version is in the `VERSION` file and shown small at the top of the page.
 The changelog is kept in English only; [CHANGELOG.zh-TW.md](CHANGELOG.zh-TW.md) is no longer updated.
 
+## [1.16.0] - 2026-12-13
+
+### Changed
+- **The display offset now applies instantly in the browser.** Picking −2 … +2 no longer reloads anything, shows no
+  "applying" state and no longer waits for the server to redraw charts. The big %, `(+N)` marker, ring, progress bar,
+  ledger line and the weekly range tables are recomputed in the page from the raw values (shown = raw + offset, clamped at 0,
+  half-way values rounded to even exactly like the server did), and the ring sweeps from the old value to the new one. The
+  choice is saved in the background (`usage_config.json` / `page_settings.json`, and `usage.displayOffset`); if the save fails
+  the menu returns to the saved value. Stored data and differences between readings are unchanged.
+- The server no longer redraws everything when the offset is saved; it only switches which picture set is published.
+  The offset is now a separate part of the picture folder name (`history/pal/orange-teal-o+1/`), so each offset keeps
+  its own pictures instead of being thrown away on every change.
+
+### Added
+- **Background warm-up of the other offsets.** While a page is open and idle it asks the server (`POST /api/palette/render`
+  with `offset` and `warm`) to draw the other four offsets one at a time, at low priority and without blocking menu
+  changes, so the chart swap is instant. The cost is about four extra chart renders after each data refresh while a page
+  is open. If a set is not ready yet, a small dot (no text) shows by the menu until it is.
+- **Switch for the background warm-up.** A checkbox right after the display offset menu (**預先畫好其他校正的圖** on
+  Traditional Chinese pages) turns the background drawing off or on. It is saved as `offset_warmup` (default on) in
+  `usage_config.json` / `page_settings.json` and in the browser (`usage.offsetWarmup`), and applies without reloading. While it
+  is off the page sends no warm-up requests and the server ignores any it still receives; switching to an offset whose charts
+  are not drawn yet still works (small dot, then the charts swap in). New endpoint `POST /api/offset-warmup` `{"on": true|false}`,
+  with the same token and Host/Origin checks as the other page settings.
+- Tests for the browser-side offset (numbers, ring, tables, rapid switching, failed save, warm order) and for the
+  per-offset picture folders.
+
 ## [1.15.1] - 2026-12-06
 
 ### Fixed

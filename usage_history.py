@@ -259,6 +259,11 @@ class Ctx:
         if ov is None:
             ov = _read_page_setting(self.data_dir, "display_offset")
         self.display_offset = usage_offset.clamp(ov)
+        # background warm-up of the other display offsets (config "offset_warmup", or page_settings.json); on unless turned off
+        wv = cfg.get("offset_warmup")
+        if wv is None:
+            wv = _read_page_setting(self.data_dir, "offset_warmup")
+        self.offset_warmup = offset_warmup_on(wv)
         # forecast sensitivity preset (config "forecast_sensitivity", or page_settings.json): standard / sensitive / very_sensitive
         self.forecast_sensitivity = usage_sensitivity.from_settings(cfg, self.data_dir)
         self.theme = self.theme_for(self.pal_key)
@@ -269,8 +274,10 @@ class Ctx:
         '-o+1' etc. when a display offset is set (so images drawn with another offset are never reused)."""
         return self.dir_key(self.palette, self.patterns)
 
-    def dir_key(self, name, patterns=False):
-        return usage_palette.key(name, patterns) + self.key_suffix
+    def dir_key(self, name, patterns=False, offset=None):
+        """Image folder key; `offset` (-2..+2) names another display offset's folder (default: the configured one)."""
+        sfx = self.key_suffix if offset is None else usage_offset.suffix(offset) + self.rest_suffix
+        return usage_palette.key(name, patterns) + sfx
 
     @property
     def key_suffix(self):
@@ -278,10 +285,24 @@ class Ctx:
         language ('-Lzh_tw'), a chosen time zone ('-Zasia_taipei') and a non-default forecast sensitivity
         ('-Fsensitive'); empty for the defaults. A value fixed by a CLI
         flag stays out of the key: it cannot change while the service runs, and a restart redraws everything anyway."""
+        return usage_offset.suffix(self.display_offset) + self.rest_suffix
+
+    @property
+    def rest_suffix(self):
+        """The key_suffix part that is not the display offset ('-Lzh_tw-Zasia_taipei-Fsensitive'). The page adds the
+        offset part itself, so switching the offset only picks another folder of images that are already drawn."""
         lang = "auto" if self.lang_locked else self.lang_setting
         tz = "auto" if self.tz_locked else self.tz_setting
-        return (usage_offset.suffix(self.display_offset) + ("" if lang == "auto" else "-L" + _slug(lang))
-                + ("" if tz == "auto" else "-Z" + _slug(tz)) + usage_sensitivity.suffix(self.forecast_sensitivity))
+        return ("" if lang == "auto" else "-L" + _slug(lang)) + ("" if tz == "auto" else "-Z" + _slug(tz)) + usage_sensitivity.suffix(self.forecast_sensitivity)
+
+    def at_offset(self, offset):
+        """A copy of these settings that draws with another display offset (this object is left alone, so a draw for
+        a neighbouring offset never changes what the rest of the server sees)."""
+        import copy
+        c = copy.copy(self)
+        c.display_offset = usage_offset.clamp(offset)
+        c.theme = c.theme_for(c.pal_key)
+        return c
 
     def show(self, pct):
         """Weekly % as shown: raw + display offset (never below 0)."""
@@ -1200,7 +1221,7 @@ def load_weeks(ctx):
             ws = ref + ((at - ref) // pd) * pd
         else:
             ws = d0.astimezone()
-        days = []
+        days, raws = [], []
         try:
             with p.open(encoding="utf-8") as fh:
                 for r in csv.DictReader(fh):
@@ -1210,6 +1231,7 @@ def load_weeks(ctx):
                         if len(note) >= 4 and note[:5].replace(":", "").isdigit() and ":" in note[:5]:
                             hh, mm = note[:5].split(":"); dt = dt.replace(hour=int(hh), minute=int(mm))
                         days.append((int(r["day"]), ctx.disp(dt).replace(tzinfo=None), ctx.show(float(r["pct"]))))  # CSV stays raw
+                        raws.append(float(r["pct"]))
                     except Exception:
                         continue
         except Exception as exc:
@@ -1219,7 +1241,7 @@ def load_weeks(ctx):
         days.sort()
         peak = max(x[2] for x in days); last = max(x[0] for x in days)
         pref = min(100.0, ctx.pace * min(last, ctx.period_days))
-        weeks.append({"start": ctx.disp(ws).replace(tzinfo=None), "days": days, "peak": peak, "last": last,
+        weeks.append({"start": ctx.disp(ws).replace(tzinfo=None), "days": days, "peak": peak, "last": last, "raw_peak": max(raws),
                       "pace_ref": pref, "over": peak > pref, "hit100": peak >= 100, "complete": last >= ctx.period_days})
     return weeks
 
@@ -1953,6 +1975,31 @@ def _publish_default(ctx, files, src_root=None):
     _publish_files(src, ctx.hist_dir, files)
 
 
+def default_files():
+    """Every file of the configured palette's set that is also kept in history/ (what index.html embeds and the
+    page's refresh loads)."""
+    return list(WEEK_ALL_FILES) + [f"history-{k}.png" for k, _m, _w in RANGES] + ["clock-1d.png", clock_file("wk"),
+                                                                                 "clock-1d.json", clock_file("wk")[:-4] + ".json"]
+
+
+def activate_offset(ctx):
+    """The display offset just changed: make the image set for the new offset the one published in history/ and
+    rebuild index.html, without a new render id. The set is drawn only when it is not on disk yet (the page has
+    normally had it drawn in the background already), and the sets of the other offsets stay valid, so the next change
+    is instant again."""
+    out = render_palette(ctx, ctx.palette, patterns=ctx.patterns)
+    if not out.get("ok"):
+        return out
+    src = ctx.hist_dir / "pal" / ctx.pal_key
+    for fn in default_files():
+        if (src / fn).exists():
+            _publish_files(src, ctx.hist_dir, [fn])
+        else:
+            (ctx.hist_dir / fn).unlink(missing_ok=True)
+    rewrite_page(ctx)
+    return out
+
+
 def _with_palette(ctx, name, fn):
     keep = ctx.theme
     ctx.theme = ctx.theme_for(name)
@@ -2186,10 +2233,14 @@ def _range_tables_data(ctx, sums):
     for S in sums:
         out[S["key"]] = {
             "warn": L["sparse"].format(n=S["n"], m=S["minw"]) if S["sparse"] else "",
+            # columns 0-5 are the shown row; 6 and 7 let the page redo the peak cells for another display offset
+            # without asking the server: the raw peak (stored values stay raw) and the pace reference
             "weeks": [[f"{w['start']:%Y-%m-%d}", f"{w['last']}/{ctx.period_days}",
                        f"{usage_palette.UP if w['over'] else usage_palette.DOWN} {w['peak']:.0f}%",
-                       f"{w['pace_ref']:.0f}%", L["yes"] if w["hit100"] else "—", bool(w["over"])]
+                       f"{w['pace_ref']:.0f}%", L["yes"] if w["hit100"] else "—", bool(w["over"]),
+                       w["raw_peak"], w["pace_ref"]]
                       for w in reversed(S["weeks"])],
+            "up": usage_palette.UP, "down": usage_palette.DOWN, "yes": L["yes"],
             "empty": L["empty"],
             "spend": [[k, f"${v:.2f}"] for k, v in S["spend"].items()],
             "no_spend": L["no_spend"],
@@ -2284,15 +2335,19 @@ def _prune_custom(ctx, keep):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def render_palette(ctx, name, clock=None, mode=None, patterns=False, dial=None):
+def render_palette(ctx, name, clock=None, mode=None, patterns=False, dial=None, offset=None):
     """Draw one palette's full image set into history/pal/<key>/ when the page switches to it (plus, with
     clock=<range>, that clock-tab range); key = name, or name + '-pat' with patterns. Cached: nothing is drawn
-    while the files match the latest render."""
+    while the files match the latest render. `offset` (-2..+2) draws the set for another display offset into that
+    offset's own folder (the page asks for the neighbouring offsets in the background, so changing the menu later
+    only swaps images that are already there); the configured offset and every setting stay as they are."""
     if not palette_name_ok(name):
         return {"ok": False, "error": "unknown palette"}
     if usage_palette.is_custom(name):
         name = usage_palette.normalize(name)
         _prune_custom(ctx, keep=ctx.dir_key(name, patterns))
+    if offset is not None and usage_offset.clamp(offset) != ctx.display_offset:
+        ctx = ctx.at_offset(offset)
     name = ctx.dir_key(name, patterns)
     if clock is not None and clock not in CLOCK_RANGES:
         return {"ok": False, "error": "unknown clock range"}
@@ -2469,17 +2524,43 @@ UPDATE_AUTO_FIRST_DELAY = 60  # automatic check: first look a minute after start
 # the server to draw that palette (POST /api/palette/render, cached), preloads its images from history/pal/<name>/,
 # then switches the CSS colour variables (--over/--under/--accent/--bd...) and the images together. The choice is
 # remembered per browser (localStorage 'usage.palette'). Opened as a file, only palettes already on disk can be shown.
-# Display offset menu: remembered in the browser (usage.displayOffset) and saved in the config by
-# POST /api/display-offset, which redraws the charts; the page then reloads. Without a server it is read-only.
+# Display offset menu: remembered in the browser (usage.displayOffset) and saved in the config by POST /api/display-offset.
+# Changing it never reloads or waits: the numbers, the ring, the progress bar, the check-in tab's values and the weekly tables switch
+# in the browser at once, and the chart images swap to the folder the page has already asked the server to draw for that offset
+# (PALETTE_JS: usageOffsetCharts). The save runs in the background, one request at a time (the last choice wins); when it fails the
+# menu goes back to the last saved offset. Without a server the menu is read-only.
 OFFSET_JS = r"""(function(){var s=document.getElementById('offsel');if(!s)return;var served=/^https?:$/.test(location.protocol),
-T=(document.querySelector('meta[name="usage-token"]')||{}).content||'',K='usage.displayOffset';
+T=(document.querySelector('meta[name="usage-token"]')||{}).content||'',K='usage.displayOffset',saved=parseInt(s.value,10)||0,want=saved,busy=false;
+window.usageOffset=saved;
+function r0(x){var f=Math.floor(x),d=x-f;return d<0.5?f:(d>0.5?f+1:(f%2===0?f:f+1));}
+window.usageRangeOffset=function(){var o=window.usageOffset||0;[].forEach.call(document.querySelectorAll('table[data-up]'),function(t){
+[].forEach.call(t.querySelectorAll('tr[data-rp]'),function(tr){var td=tr.children,pk=Math.max(0,+tr.getAttribute('data-rp')+o),over=pk>+tr.getAttribute('data-pr');
+if(td.length<5)return;td[2].className=over?'over':'under';td[2].textContent=(over?t.getAttribute('data-up'):t.getAttribute('data-dn'))+' '+r0(pk)+'%';
+td[4].textContent=pk>=100?t.getAttribute('data-yes'):'\u2014';});});};
 try{localStorage.setItem(K,s.value);}catch(e){}
+// the warm-up switch next to the menu: applies at once, saved in the background (usage_config.json / page_settings.json, usage.offsetWarmup)
+var w=document.getElementById('warmchk'),WK='usage.offsetWarmup';
+if(w){if(!served){w.disabled=true;}else{w.onchange=function(){var on=w.checked;try{localStorage.setItem(WK,on?'1':'0');}catch(e){}
+if(window.usageOffsetWarmup)window.usageOffsetWarmup(on);
+fetch('/api/offset-warmup',{method:'POST',headers:{'X-Usage-Token':T,'Content-Type':'application/json'},body:JSON.stringify({on:on})})
+.then(function(r){return r.json();}).then(function(j){if(!j||!j.ok)throw 0;}).catch(function(){w.checked=!on;try{localStorage.setItem(WK,on?'0':'1');}catch(e){}
+if(window.usageOffsetWarmup)window.usageOffsetWarmup(!on);});};}}
 if(!served){s.disabled=true;return;}
-s.onchange=function(){var v=parseInt(s.value,10);s.disabled=true;try{localStorage.setItem(K,String(v));}catch(e){}
-if(window.usageApplying)usageApplying(true);if(window.usageLedgerOffset)usageLedgerOffset(v);if(window.usageGaugePreview)usageGaugePreview(v);
+function apply(v){window.usageOffset=v;if(window.usageLedgerOffset)window.usageLedgerOffset(v);if(window.usageGaugePreview)window.usageGaugePreview(v);
+if(window.usageRangeOffset)window.usageRangeOffset();if(window.usageOffsetCharts)window.usageOffsetCharts(v);}
+function save(){if(busy||want===saved)return;busy=true;var v=want;
 fetch('/api/display-offset',{method:'POST',headers:{'X-Usage-Token':T,'Content-Type':'application/json'},body:JSON.stringify({offset:v})})
-.then(function(r){return r.json();}).then(function(j){if(j&&j.ok)location.reload();else fail();}).catch(fail);};
-function fail(){s.disabled=false;if(window.usageApplying)usageApplying(false);}})();"""
+.then(function(r){return r.json();}).then(function(j){busy=false;if(!j||!j.ok)throw 0;saved=v;save();}).catch(function(){busy=false;want=saved;s.value=String(saved);
+try{localStorage.setItem(K,String(saved));}catch(e){}apply(saved);});}
+s.onchange=function(){var v=parseInt(s.value,10);if(isNaN(v))return;want=v;try{localStorage.setItem(K,String(v));}catch(e){}apply(v);save();};
+})();"""
+# Checkbox next to the display offset menu: draw the other offsets' charts in the background (config "offset_warmup")
+WARM_LABEL = {"numeric": "◌", "zh-TW": "預先畫好其他校正的圖", "zh-CN": "预先画好其他校正的图",
+              "en": "Pre-draw the other offsets’ charts", "ja": "他の補正のグラフを事前に描く",
+              "ko": "다른 보정의 그래프 미리 그리기", "es": "Dibujar antes las gráficas de los otros ajustes",
+              "pt": "Desenhar antes os gráficos dos outros ajustes", "fr": "Dessiner à l’avance les graphiques des autres décalages",
+              "de": "Diagramme der anderen Korrekturen vorab zeichnen", "id": "Gambar dulu grafik koreksi lainnya"}
+
 # Language / time zone menus: same as the offset menu (browser: usage.lang / usage.tz; server: POST /api/lang,
 # /api/tz, saved as "lang" / "tz" in usage_config.json or page_settings.json); the page reloads redrawn.
 def _app_version():
@@ -2546,7 +2627,7 @@ fetch(s.dataset.api,{method:'POST',headers:{'X-Usage-Token':T,'Content-Type':'ap
 GAUGE_JS = r"""(function(){var $=function(i){return document.getElementById(i);},G={};try{G=JSON.parse($('gaugedata').textContent)||{};}catch(e){}
 var NS='http://www.w3.org/2000/svg',served=/^https?:$/.test(location.protocol),K='usage.anim',M=G.meta,mode=G.mode||'once',
 mq=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):null,RM=!!(mq&&mq.matches),
-img=document.querySelector("#p-wk img[data-f='week-current.png']"),svg=null,raf=0,shown=M?M.pct:0;
+img=document.querySelector("#p-wk img[data-f='week-current.png']"),svg=null,raf=0,shown=M?M.pct:0,imgOff=M?M.off:0,sw=false,unsettled=false;
 window.usageApplying=function(on){var a=$('applying');if(a)a.hidden=!on;document.documentElement.classList.toggle('applying',!!on);};
 if(!served&&!G.locked){try{var ls=localStorage.getItem(K);if(['off','once','continuous'].indexOf(ls)>=0)mode=ls;}catch(e){}}
 function mk(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
@@ -2598,14 +2679,27 @@ function play(){if(!build())return;reset();if(mode==='off'){svg.style.display='n
 if(RM){if(mode==='continuous'){E.cover.style.display='none';idle(shown);}else svg.style.display='none';return;}
 draw(0,0);sweep(0,shown,1000,function(){finish(shown);});}
 window.usageGaugeMode=function(m){mode=m;if(!served){try{localStorage.setItem(K,m);}catch(e){}}play();};
+// The offset menu: the ring sweeps from the old value to the new one and the numbers follow at once. The overlay then stays until the
+// PNG underneath is the one drawn for this offset (imgOff, from week-current.json), and only then goes away as the Gauge animation
+// setting says (fade / idle ring / hidden), so the old picture never shows through.
+function ready(){return window.usageOffset==null||imgOff===window.usageOffset;}
+function settle(){unsettled=false;if(!svg)return;if(mode==='off'||(RM&&mode!=='continuous')){svg.style.display='none';return;}
+if(RM){E.cover.style.display='none';idle(shown);return;}finish(shown);}
 window.usageGaugePreview=function(off){if(!build())return;var v=Math.max(0,Math.round((M.raw+off)*10)/10),from=shown;shown=v;
-G.otag=off?'('+(off>0?'+':'\u2212')+Math.abs(off)+')':'';reset();
-if(RM||mode==='off'){draw(v,v);return;}sweep(from,v,450,function(){});};
+G.otag=otg(off);reset();unsettled=true;
+if(RM||mode==='off'){sw=false;draw(v,v);if(ready())settle();return;}
+sw=true;sweep(from,v,450,function(){sw=false;if(ready())settle();});};
 function hookImg(){if(img&&M&&served&&window.MutationObserver&&!img._gaugeObs){img._gaugeObs=1;new MutationObserver(function(){var s=img.getAttribute('src')||'';
 if(/^data:/.test(s)||!/week-current\.png/.test(s))return;fetch(s.replace(/\.png(\?|$)/,'.json$1'),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;})
-.then(function(j){if(j&&j.col&&M){M.col=j.col;if(svg&&E.idle.style.display!=='none')idle(shown);}}).catch(function(){});}).observe(img,{attributes:true,attributeFilter:['src']});}}
+.then(function(j){if(j&&j.col&&M){M.col=j.col;if(j.bar&&M.bar){M.bar.proj_r=j.bar.proj_r;}if(j.pct!=null){M.pct=j.pct;M.raw=j.raw;M.off=j.off;imgOff=j.off;}
+if(svg&&E.idle.style.display!=='none')idle(shown);
+var o=window.usageOffset;if(o!=null&&M.raw!=null&&Math.max(0,Math.round((M.raw+o)*10)/10)!==shown)window.usageGaugePreview(o);
+else if(unsettled&&!sw&&ready())settle();}}).catch(function(){});}).observe(img,{attributes:true,attributeFilter:['src']});}}
+function otg(o){return o?'('+(o>0?'+':'\u2212')+Math.abs(o)+')':'';}
 window.usageGaugeUpdate=function(meta){cancelAnimationFrame(raf);if(svg&&svg.parentNode)svg.parentNode.removeChild(svg);svg=null;E={};
-img=document.querySelector("#p-wk img[data-f='week-current.png']");M=meta||null;shown=M?M.pct:0;hookImg();if(img&&M&&M.ring)play();};
+img=document.querySelector("#p-wk img[data-f='week-current.png']");M=meta||null;shown=M?M.pct:0;imgOff=M?M.off:0;sw=false;unsettled=false;
+if(M&&window.usageOffset!=null&&window.usageOffset!==M.off){shown=Math.max(0,Math.round((M.raw+window.usageOffset)*10)/10);G.otag=otg(window.usageOffset);}else if(M){G.otag=otg(M.off);}
+hookImg();if(img&&M&&M.ring)play();};
 hookImg();
 if(mq&&mq.addEventListener)mq.addEventListener('change',function(e){RM=e.matches;play();});
 play();})();"""
@@ -2725,7 +2819,26 @@ var a=P.fixed.accent?P.accent:(P.fixed.under?P.under:c.under);o['--accent']=a;o[
 function mode(c){return c.l==='sd'?'sd':'o'+c.f;}function same(a,b){return a.r===b.r&&a.l===b.l&&a.f===b.f&&a.d===b.d;}
 function half(c){var d=c.x||c.d;return d==='auto'?(new Date().getHours()<12?'am':'pm'):d;}function dsfx(c,left){var d=half(c);return d==='am'||d==='pm'?(left&&c.d==='auto'?'-auto-':'-')+d:'';}
 function fileOf(i,c){return i===clk?'clock-'+c.r+'-'+mode(c)+dsfx(c)+'.png':(i===clk1?'clock-1d'+dsfx(c,1)+'.png':i.dataset.f0);}
-function key(n,p){return (p?n+'-pat':n)+P.osfx;}
+// The display offset is part of the image folder key ('-o+1'). It changes in the browser: the numbers switch at once and the
+// charts swap to the folder of that offset, which the page has asked the server to draw in the background (warm), so a
+// change never waits for a redraw. P.osfx is the rest of the key (language / time zone / forecast sensitivity).
+var WARM_ON=P.warm!==false;try{var sw=localStorage.getItem('usage.offsetWarmup');if(sw==='1'||sw==='0')WARM_ON=sw==='1';}catch(e){}
+if($('warmchk'))$('warmchk').checked=WARM_ON;
+var OFF=P.off||0,warmed={},wseq=0,wtimer=0,WARM_PAUSE=1500,ol=$('offl');
+function osf(o){return o?'-o'+(o>0?'+':'-')+Math.abs(o):'';}
+function keyAt(n,p,o){return (p?n+'-pat':n)+osf(o)+P.osfx;}
+function key(n,p){return keyAt(n,p,OFF);}
+function wait(on){if(ol)ol.classList.toggle('offwait',!!on);}
+function others(){return [-2,-1,0,1,2].filter(function(o){return o!==OFF;}).sort(function(a,b){return Math.abs(a-OFF)-Math.abs(b-OFF)||Math.abs(a)-Math.abs(b);});}
+// background warm-up: one offset at a time, nearest first, never while the tab is hidden; a menu click cuts ahead of it on the server
+function warmSoon(){clearTimeout(wtimer);if(!served||!WARM_ON)return;var my=++wseq;wtimer=setTimeout(function(){warmStep(my,0);},WARM_PAUSE);}
+function warmStep(my,i){if(my!==wseq)return;var L=others();if(i>=L.length)return;
+if(document.hidden){var f=function(){if(!document.hidden){document.removeEventListener('visibilitychange',f);warmStep(my,i);}};document.addEventListener('visibilitychange',f);return;}
+var o=L[i],n=cur,p=pat,k=keyAt(n,p,o);if(warmed[k+'|'+P.gen]){warmStep(my,i+1);return;}
+fetch('/api/palette/render',{method:'POST',headers:{'X-Usage-Token':TKN,'Content-Type':'application/json'},body:JSON.stringify({name:n,patterns:p,offset:o,warm:true})})
+.then(function(x){return x.json();}).then(function(j){if(my!==wseq||!j||!j.ok)return;warmed[k+'|'+j.v]=true;
+return Promise.all(imgs.map(function(im){return fetch(src(im,k,D,j.v)).then(function(r){return r.blob();}).catch(function(){});}))
+.then(function(){setTimeout(function(){warmStep(my,i+1);},WARM_PAUSE);});}).catch(function(){});}
 // custom colours: the key carries the pair (custom-<under><over>); remembered in localStorage 'usage.customColors'
 var CCK='usage.customColors',CC=P.cc,cpk=$('cpick'),ccu=$('ccu'),cco=$('cco'),cch=$('cchint');
 function isC(n){return /^custom-[0-9a-f]{12}$/.test(String(n));}
@@ -2779,13 +2892,13 @@ say('');location.reload();return true;}catch(e){return false;}}
 // the line under the toolbar names what the left dial shows: one text per Hours state (24 / am / pm / auto-am / auto-pm)
 var SUB=$('clksub'),SUBS={};try{SUBS=JSON.parse((SUB||{dataset:{}}).dataset.s||'{}');}catch(e){}
 function sub(c){var d=half(c),t=SUBS[d==='am'||d==='pm'?(c.d==='auto'?'auto-':'')+d:'24'];if(SUB&&t!=null)SUB.textContent=t;}
-function go(n,r,save,p){if(!P.table[n]&&!isC(n))n=P.base;p=!!(p||P.pf);var k=key(n,p);r={r:r.r,l:r.l,f:r.f,d:r.d};if(!clk||!CL.has(r.r))r.r=D.r;if(!LL.has(r.l))r.l=D.l;if(!FL.has(r.f))r.f=D.f;if(!DL.has(r.d))r.d=D.d;
-var my=++seq,need=k!==P.default||!same(r,D);btn.setAttribute('aria-busy','true');if(need)say(P.s.busy,true);
-var prep=(!need||!served)?Promise.resolve({ok:true,v:''}):fetch('/api/palette/render',{method:'POST',headers:{'X-Usage-Token':TKN,'Content-Type':'application/json'},
-body:JSON.stringify({name:n,patterns:p,clock:r.r,mode:mode(r),dial:r.d})}).then(function(x){return x.json().then(function(j){if(x.status===403)j.stale=1;return j;},function(){return {ok:false,stale:x.status===403};});});
+function go(n,r,save,p,quiet){if(!P.table[n]&&!isC(n))n=P.base;p=!!(p||P.pf);var k=key(n,p);r={r:r.r,l:r.l,f:r.f,d:r.d};if(!clk||!CL.has(r.r))r.r=D.r;if(!LL.has(r.l))r.l=D.l;if(!FL.has(r.f))r.f=D.f;if(!DL.has(r.d))r.d=D.d;
+var my=++seq,hit=!!quiet&&served&&same(r,D)&&!!warmed[k+'|'+P.gen],need=(k!==P.default||!same(r,D))&&!hit;btn.setAttribute('aria-busy','true');if(need&&!quiet)say(P.s.busy,true);if(quiet)wait(need);
+var prep=(!need||!served)?Promise.resolve({ok:true,v:hit?P.gen:'',dial:hit?D.d:''}):fetch('/api/palette/render',{method:'POST',headers:{'X-Usage-Token':TKN,'Content-Type':'application/json'},
+body:JSON.stringify({name:n,patterns:p,clock:r.r,mode:mode(r),dial:r.d,offset:OFF})}).then(function(x){return x.json().then(function(j){if(x.status===403)j.stale=1;return j;},function(){return {ok:false,stale:x.status===403};});});
 prep.then(function(j){if(my!==seq)return;if(j&&j.stale&&revive(n,p,r))return;if(!j||!j.ok)throw 0;r.x=j.dial||'';if(j.colors)P.table[n]=j.colors;if(!P.table[n])throw 0;var us=imgs.map(function(i){return src(i,k,r,j.v);});
-return Promise.all(us.map(pre)).then(function(ok){if(my!==seq)return;if(ok.indexOf(false)>=0)throw 0;commit(n,r,us,p);say('');btn.removeAttribute('aria-busy');
-if(save){try{if(isC(n))localStorage.setItem(CCK,JSON.stringify(CC));localStorage.setItem(KEY,n);localStorage.setItem(PKEY,p?'1':'0');Object.keys(CK).forEach(function(k){localStorage.setItem(CK[k],r[k]);});}catch(e){}}});}).catch(function(){if(my!==seq)return;btn.removeAttribute('aria-busy');PL.mark(lv(cur));marks(CR);cshow(cur);if(pchk)pchk.checked=pat;
+return Promise.all(us.map(pre)).then(function(ok){if(my!==seq)return;if(ok.indexOf(false)>=0)throw 0;commit(n,r,us,p);say('');wait(false);btn.removeAttribute('aria-busy');if(served&&same(r,D))warmed[k+'|'+(j.v||P.gen)]=true;warmSoon();
+if(save){try{if(isC(n))localStorage.setItem(CCK,JSON.stringify(CC));localStorage.setItem(KEY,n);localStorage.setItem(PKEY,p?'1':'0');Object.keys(CK).forEach(function(k){localStorage.setItem(CK[k],r[k]);});}catch(e){}}});}).catch(function(){if(my!==seq)return;wait(false);btn.removeAttribute('aria-busy');PL.mark(lv(cur));marks(CR);cshow(cur);if(pchk)pchk.checked=pat;
 say(served?P.s.fail:P.s.file);});}
 // saved choices: palette name (P.alias maps names saved by older pages) and the "Add patterns" switch
 var n=P.base,p=pat,r={r:D.r,l:D.l,f:D.f,d:D.d};try{n=localStorage.getItem(KEY)||P.base;var sp=localStorage.getItem(PKEY);if(sp==='1'||sp==='0')p=sp==='1';
@@ -2794,7 +2907,7 @@ n=P.alias[n]||n;if(n==='custom')n=ckey();if(!P.table[n]&&!(isC(n)&&served))n=P.b
 if(pchk){pchk.checked=pat;pchk.disabled=!!P.pf;pchk.onchange=function(){var on=pchk.checked;go(cur,CR,true,on);
 if(served)fetch('/api/patterns',{method:'POST',headers:{'X-Usage-Token':TKN,'Content-Type':'application/json'},body:JSON.stringify({on:on})}).catch(function(){});};}
 if(key(n,p)!==P.default||!same(r,D))go(n,r,false,p);
-cshow(cur);function cpick(){if(!hx(ccu.value)||!hx(cco.value))return;CC={under:ccu.value.toUpperCase(),over:cco.value.toUpperCase()};
+warmSoon();cshow(cur);function cpick(){if(!hx(ccu.value)||!hx(cco.value))return;CC={under:ccu.value.toUpperCase(),over:cco.value.toUpperCase()};
 try{localStorage.setItem(CCK,JSON.stringify(CC));}catch(e){}cshow(ckey());go(ckey(),CR,true,pat);}
 if(ccu&&cco){ccu.onchange=cco.onchange=cpick;ccu.oninput=cco.oninput=function(){if(cch)cch.hidden=!similar(ccu.value,cco.value);};if(!served)ccu.disabled=cco.disabled=true;}
 window.usagePalette=function(v,save){go(v,CR,save,pat);};window.usagePatterns=function(on,save){go(cur,CR,save,on);};window.usageClockRange=function(v,save){go(cur,with_('r',v),save,pat);};
@@ -2804,7 +2917,11 @@ window.usagePaletteState=function(){return {isDefaultPal:key(cur,pat)===P.defaul
 window.usageClockSubSync=function(subs){if(subs)SUBS=subs;if(SUB&&subs)SUB.dataset.s=JSON.stringify(subs);sub(CR);};
 window.usagePaletteRefresh=function(newGen){if(newGen)P.gen=newGen;var hadClk=!!clk;syncImgs();
 if(!hadClk&&clk){try{Object.keys(CK).forEach(function(k){CR[k]=localStorage.getItem(CK[k])||D[k];});}catch(e){}}
-if(key(cur,pat)!==P.default||!same(CR,D))go(cur,CR,false,pat);};})();"""
+if(key(cur,pat)!==P.default||!same(CR,D))go(cur,CR,false,pat);warmSoon();};
+// the display offset menu: the charts follow the browser's choice from the folder drawn for that offset (nothing is reloaded)
+window.usageOffsetCharts=function(o){OFF=o;P.default='';go(cur,CR,false,pat,true);};
+// the warm-up switch: off cancels a running warm-up (a request already being drawn finishes), on starts one
+window.usageOffsetWarmup=function(on){WARM_ON=!!on;if(WARM_ON)warmSoon();else{clearTimeout(wtimer);wseq++;}};})();"""
 
 
 # "Check for updates": asks the local server (POST /api/update/check); when GitHub has a newer version
@@ -2996,7 +3113,10 @@ STARTUP_POLL_JS = (
     "var b0=(trs0[0]&&trs0[0].parentNode)||t0;"
     "for(var i=trs0.length-1;i>=1;i--)trs0[i].parentNode.removeChild(trs0[i]);"
     "if(r.weeks&&r.weeks.length){r.weeks.forEach(function(w){var tr=mk('tr');"
-    "for(var c=0;c<5;c++){var td=mk('td',c===2?(w[5]?'over':'under'):null,w[c]);tr.appendChild(td);}b0.appendChild(tr);});}"
+    "if(w[6]!=null){tr.setAttribute('data-rp',w[6]);tr.setAttribute('data-pr',w[7]);}"
+    "for(var c=0;c<5;c++){var td=mk('td',c===2?(w[5]?'over':'under'):null,w[c]);tr.appendChild(td);}b0.appendChild(tr);});"
+    "if(r.up){t0.setAttribute('data-up',r.up);t0.setAttribute('data-dn',r.down);t0.setAttribute('data-yes',r.yes||'');}"
+    "if(W.usageRangeOffset)W.usageRangeOffset();}"
     "else{var tr=mk('tr'),td=mk('td',null,r.empty||'');td.colSpan=5;tr.appendChild(td);b0.appendChild(tr);}"
     "var t1=tbls[1],trs1=t1.querySelectorAll?[].slice.call(t1.querySelectorAll('tr')):[];"
     "var b1=(trs1[0]&&trs1[0].parentNode)||t1;"
@@ -3050,6 +3170,15 @@ def _theme_file(path):
         return d if isinstance(d, dict) else {}
     except Exception:
         return {}
+
+
+def offset_warmup_on(v):
+    """The "offset_warmup" setting: on unless it says otherwise (false, 0, "off", "false", "no", "0")."""
+    if v is None:
+        return True
+    if isinstance(v, str):
+        return v.strip().lower() not in ("off", "false", "no", "0", "")
+    return bool(v)
 
 
 PAGE_SETTINGS = "page_settings.json"  # page switches saved here when the dashboard runs without a config file
@@ -3354,7 +3483,7 @@ def write_html(ctx, sums, now, nowa, zl, gen="", pending=False, snap=None):
         f"<section id='p-wk' class='on'><div class='{'info chart-pending' if pending else 'warn'}'>{html.escape(L['charts_updating'] if pending else L['week_empty'])}</div></section>"
     )
     for i, S in enumerate(sums):
-        rows = "".join(f"<tr><td>{w['start']:%Y-%m-%d}</td><td>{w['last']}/{ctx.period_days}</td><td class='{'over' if w['over'] else 'under'}'>"
+        rows = "".join(f"<tr data-rp='{w['raw_peak']!r}' data-pr='{w['pace_ref']!r}'><td>{w['start']:%Y-%m-%d}</td><td>{w['last']}/{ctx.period_days}</td><td class='{'over' if w['over'] else 'under'}'>"
                        f"{usage_palette.UP if w['over'] else usage_palette.DOWN} {w['peak']:.0f}%</td><td>{w['pace_ref']:.0f}%</td><td>{L['yes'] if w['hit100'] else '—'}</td></tr>" for w in reversed(S["weeks"])) \
             or f"<tr><td colspan=5>{html.escape(L['empty'])}</td></tr>"
         sp = "".join(f"<tr><td>{k}</td><td>${v:.2f}</td></tr>" for k, v in S["spend"].items()) or f"<tr><td colspan=2>{html.escape(L['no_spend'])}</td></tr>"
@@ -3364,7 +3493,7 @@ def write_html(ctx, sums, now, nowa, zl, gen="", pending=False, snap=None):
         himg = (f"<img alt='' data-f='history-{S['key']}.png' src='data:image/png;base64,{b64(hp)}'>"
                 if hp.exists() else f"<div class='info chart-pending'>{html.escape(L['charts_updating'])}</div>")
         panes.append(f"<section id='p-{S['key']}'>{warn}{himg}"
-                     f"<div class='tables'><table><caption>{html.escape(L['weekly_detail'])}</caption><tr><th>{L['week']}</th><th>{L['days']}</th><th>{L['peak']}</th>"
+                     f"<div class='tables'><table data-up='{usage_palette.UP}' data-dn='{usage_palette.DOWN}' data-yes='{html.escape(L['yes'], quote=True)}'><caption>{html.escape(L['weekly_detail'])}</caption><tr><th>{L['week']}</th><th>{L['days']}</th><th>{L['peak']}</th>"
                      f"<th>{L['pace']}</th><th>{L['at100']}</th></tr>{rows}</table><table><caption>{html.escape(L['spend_title'])}</caption>"
                      f"<tr><th>{L['month']}</th><th>{L['amount']}</th></tr>{sp}</table></div></section>")
     has_clk = (ctx.hist_dir / "clock-1d.png").exists() and (ctx.hist_dir / clock_file("wk")).exists()
@@ -3415,7 +3544,7 @@ def write_html(ctx, sums, now, nowa, zl, gen="", pending=False, snap=None):
     plang = "numeric" if ctx.privacy else ("zh-TW" if ctx.lang == "zh-TW" else ("zh-CN" if ctx.lang.startswith("zh") else latin))
     cu, co = usage_palette.parse_custom(ctx.palette) or (usage_palette.CUSTOM_DEFAULT["under"], usage_palette.CUSTOM_DEFAULT["over"])
     cc_now = {"under": cu, "over": co}
-    paldata = json.dumps({"default": ctx.pal_key, "base": ctx.palette, "pat": ctx.patterns, "osfx": ctx.key_suffix, "light": T["is_light"],
+    paldata = json.dumps({"default": ctx.pal_key, "base": ctx.palette, "pat": ctx.patterns, "osfx": ctx.rest_suffix, "off": ctx.display_offset, "warm": ctx.offset_warmup, "light": T["is_light"],
                           "table": dict(usage_palette.js_table(), **({ctx.palette: {v: usage_palette.get(ctx.palette, v == "light") for v in ("dark", "light")}}
                                                                        if usage_palette.is_custom(ctx.palette) or ctx.palette in usage_palette.LEGACY else {})),
                           "cc": cc_now, "alias": {"colorblind": "orange-deepblue"}, "fixed": fixed,
@@ -3452,6 +3581,9 @@ def write_html(ctx, sums, now, nowa, zl, gen="", pending=False, snap=None):
     pal_label = {"numeric": "◐", "zh-TW": "配色", "zh-CN": "配色"}.get(plang, TB.get("pal", "Colours"))
     pat_label = {"numeric": "▨", "zh-TW": "加上紋路", "zh-CN": "加上纹路"}.get(plang, TB.get("pat", "Add patterns"))
     off_label = {"numeric": "±", "zh-TW": "顯示校正", "zh-CN": "显示校正"}.get(plang, TB.get("off", "Display offset"))
+    warm_label = WARM_LABEL["numeric" if ctx.privacy else (ctx.lang if ctx.lang in WARM_LABEL else plang)]  # ja / ko have their own text
+    warm_html = (f"<label class=\"pal ptog\" id=\"warml\" title=\"{html.escape(warm_label)}\"><input type=\"checkbox\" id=\"warmchk\""
+                 f"{' checked' if ctx.offset_warmup else ''}> {html.escape(warm_label)}</label>")
     off_opts = "".join(f"<option value='{o}'{' selected' if o == ctx.display_offset else ''}>{html.escape(usage_offset.option_text(o, plang))}</option>"
                        for o in range(usage_offset.MIN, usage_offset.MAX + 1))
     PK = PICK_STR["numeric" if ctx.privacy else (ctx.lang if ctx.lang in PICK_STR else plang)]
@@ -3543,7 +3675,7 @@ html[data-patterns="1"] .badge:not(.note)::before{{content:"▲ "}} .pal{{color:
 .cpick{{display:inline-flex;align-items:center;gap:8px}} .cpick label{{display:inline-flex;align-items:center;gap:4px}}
 .cpick input[type=color]{{width:30px;height:22px;padding:0;border:1px solid var(--bd);border-radius:4px;background:{card};cursor:pointer}} .cchint{{color:{dim};font-size:12px;white-space:normal!important;max-width:24em}}
 .plist li.pnote{{cursor:default;color:{dim};font-size:12px;line-height:1.45;border-top:1px solid var(--bd);border-radius:0;margin-top:4px;padding:7px 8px 4px;white-space:normal}}
-.ptog{{display:inline-flex;align-items:center;gap:5px;cursor:pointer}} .ptog input{{margin:0}} .offsel{{padding:3px 6px}} .otag{{color:{dim};font-size:.85em;font-weight:400}}
+.ptog{{display:inline-flex;align-items:center;gap:5px;cursor:pointer}} .ptog input{{margin:0}} .offsel{{padding:3px 6px}} #offl.offwait::after{{content:"";display:inline-block;width:6px;height:6px;margin-left:5px;border-radius:50%;background:var(--accent);animation:offwait 1s ease-in-out infinite}} @keyframes offwait{{0%,100%{{opacity:.25}}50%{{opacity:1}}}} @media (prefers-reduced-motion: reduce){{#offl.offwait::after{{animation:none}}}} .otag{{color:{dim};font-size:.85em;font-weight:400}}
 {usage_checkins_ui.CSS}
 {usage_breakdown_ui.CSS}
 {GAUGE_CSS} {WKVIEW_CSS} {SEL_CSS} {clocktip_css(card, tx, dim)}{gh_css(_on_colour(bg) == "#FFFFFF")} {mascot_css()}
@@ -3552,7 +3684,7 @@ html[data-patterns="1"] .badge:not(.note)::before{{content:"▲ "}} .pal{{color:
 <span class="pal psel" id="psel"><span id="pall">{html.escape(pal_label)}</span><button type="button" class="pbtn" id="palbtn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="pall palcur"><span id="palcur">{palcur}</span></button>
 <ul class="plist" id="pallist" role="listbox" tabindex="-1" aria-labelledby="pall" hidden>{''.join(palrows)}</ul><span id="palmsg" role="status"></span></span>{cpick_html}
 <label class="pal ptog" id="patl"><input type="checkbox" id="patchk"{" checked" if ctx.patterns else ""}> {html.escape(pat_label)}</label>
-<label class="pal" id="offl">{html.escape(off_label)} <select id="offsel" class="offsel">{off_opts}</select></label><script>{OFFSET_JS}</script>{pick_html}</div>
+<label class="pal" id="offl">{html.escape(off_label)} <select id="offsel" class="offsel">{off_opts}</select></label>{warm_html}<script>{OFFSET_JS}</script>{pick_html}</div>
 <div class="trow tact" id="tact">{act_html}<button class="btn" id="manualbtn" hidden>{html.escape(MS['btn'])}</button><button class="btn" id="notifybtn" hidden>{html.escape(LS['notify'])}</button><button class="btn primary" id="refresh" hidden>{html.escape(L['refresh'])}</button><span id="rmsg" role="status" aria-live="polite"></span>
 <span class="ugrp" id="ugrp"><button class="btn" id="updbtn" hidden>{html.escape(US['btn'])}</button><button class="btn" id="updback" hidden>{html.escape(US['back'])}</button></span><span class="agrp" id="agrp"><label class="pal" id="updautol" hidden><input type="checkbox" id="updauto"> {html.escape(US['auto'])}</label>{gh_link_html("numeric" if ctx.privacy else ctx.lang)}</span></div></div></div>
 <div id="urow" class="urow" hidden><span id="umsg"></span><button class="btn updgo" id="updgo" hidden>{html.escape(US['go'])}</button><button class="btn updforce" id="updforce" hidden>{html.escape(US['discard'])}</button>
@@ -4147,9 +4279,18 @@ def serve(ctx, allow_remote=False, stop_event=None):
         dial = d.get("dial")
         if dial is not None and dial not in CLOCK_DIALS:
             return 400, {"ok": False, "error": "unknown clock dial"}
-        with draw_gate.priority():
+        off = d.get("offset")
+        if off is not None and (isinstance(off, bool) or not isinstance(off, int) or not usage_offset.MIN <= off <= usage_offset.MAX):
+            return 400, {"ok": False, "error": "offset must be an integer from -2 to 2"}
+        warm = d.get("warm", False)
+        if not isinstance(warm, bool):
+            return 400, {"ok": False, "error": "warm must be true or false"}
+        if warm and not ctx.offset_warmup:  # the warm-up is switched off: ignore it, nothing is drawn
+            return 200, {"ok": False, "skipped": True}
+        # a background warm-up (the neighbouring offsets) queues like a refresh section; a click cuts ahead of it
+        with (draw_gate if warm else draw_gate.priority()):
             try:
-                out = render_palette(ctx, name, clock, mode, pat, dial)
+                out = render_palette(ctx, name, clock, mode, pat, dial, off)
                 if out.get("ok") and usage_palette.is_custom(name):  # the page sets its CSS colours from these
                     out["colors"] = {v: usage_palette.get(name, v == "light") for v in ("dark", "light")}
                 return 200, out
@@ -4197,7 +4338,7 @@ def serve(ctx, allow_remote=False, stop_event=None):
         return 200, {"ok": True, "checkin": r}
 
     WRITE_PATHS = ("/api/checkin", "/api/refresh", "/api/manual", "/api/update/check", "/api/update/apply", "/api/update/settings",
-                   "/api/update/rollback", "/api/update/discard_apply", "/api/palette/render", "/api/patterns", "/api/display-offset", "/api/forecast-sensitivity", "/api/lang", "/api/tz", "/api/anim", "/api/mascot", "/api/seasonal", "/api/interval")
+                   "/api/update/rollback", "/api/update/discard_apply", "/api/palette/render", "/api/patterns", "/api/display-offset", "/api/offset-warmup", "/api/forecast-sensitivity", "/api/lang", "/api/tz", "/api/anim", "/api/mascot", "/api/seasonal", "/api/interval")
 
     def pick_setting(key, d):
         """POST /api/lang {"lang": "auto"|"zh-TW"|"zh-CN"|"en"|"ja"|"ko"|"numeric"|"id"|"de"|"es"|"fr"|"pt"} or /api/tz {"tz": "auto"|<IANA zone>}:
@@ -4257,7 +4398,9 @@ def serve(ctx, allow_remote=False, stop_event=None):
 
     def offset_setting(d):
         """POST /api/display-offset {"offset": -2..2}: saved as "display_offset" in usage_config.json (or
-        <data_dir>/page_settings.json); the charts and page are redrawn with it before this returns."""
+        <data_dir>/page_settings.json). The page has already switched by itself (numbers, ring and bar in the browser,
+        charts from the images it asked for in the background); this only remembers the choice and makes that offset's
+        image set the published one (history/ and index.html), drawing it only when it is not on disk yet."""
         v = d.get("offset")
         if isinstance(v, bool) or not isinstance(v, int) or not usage_offset.MIN <= v <= usage_offset.MAX:
             return 400, {"ok": False, "error": "offset must be an integer from -2 to 2"}
@@ -4270,7 +4413,15 @@ def serve(ctx, allow_remote=False, stop_event=None):
                 ctx.display_offset = v
         except Exception as exc:
             return 500, {"ok": False, "error": "write failed" if ctx.privacy else f"could not save the setting: {exc}"}
-        sync_regen()
+        try:
+            with draw_gate.priority():
+                activate_offset(ctx)
+        except Exception as exc:
+            print(f"Warning: images for display offset {v} not published: {exc}", file=sys.stderr)
+        with q_cond:
+            round_open = queue["active"] is not None or queue["pending"] is not None
+        if round_open:
+            _submit_job("sync")  # a round that started before the change drew some sections with the old offset: redo it, nobody waits
         return 200, {"ok": True, "display_offset": v}
 
     def forecast_setting(d):
@@ -4289,6 +4440,26 @@ def serve(ctx, allow_remote=False, stop_event=None):
             return 500, {"ok": False, "error": "write failed" if ctx.privacy else f"could not save the setting: {exc}"}
         sync_regen()
         return 200, {"ok": True, "sensitivity": ctx.forecast_sensitivity}
+
+    def warmup_setting(d):
+        """POST /api/offset-warmup {"on": true|false}: the page's switch for drawing the other display offsets in the
+        background, saved as "offset_warmup" in usage_config.json (or <data_dir>/page_settings.json)."""
+        if not isinstance(d.get("on"), bool):
+            return 400, {"ok": False, "error": "on must be true or false"}
+        try:
+            with usage_lock.write_lock(ctx.data_dir):
+                where = save_page_setting(ctx.cfg_path, ctx.data_dir, "offset_warmup", d["on"])
+            if ctx.cfg_path and Path(where) == Path(ctx.cfg_path):
+                ctx.cfg = dict(ctx.cfg, offset_warmup=d["on"])
+            ctx.offset_warmup = d["on"]
+        except Exception as exc:
+            return 500, {"ok": False, "error": "write failed" if ctx.privacy else f"could not save the setting: {exc}"}
+        try:  # the saved page carries the checkbox state, so a later reload shows it (no chart is drawn)
+            with draw_gate:
+                rewrite_page(ctx)
+        except Exception as exc:
+            print(f"Warning: page not rewritten after the warm-up switch: {exc}", file=sys.stderr)
+        return 200, {"ok": True, "offset_warmup": ctx.offset_warmup}
 
     def patterns_setting(d):
         """POST /api/patterns {"on": true|false}: the page's "Add patterns" switch, saved as "patterns" in
@@ -4684,6 +4855,15 @@ def serve(ctx, allow_remote=False, stop_event=None):
                 if not isinstance(d, dict):
                     return self._send(400, {"ok": False, "error": "bad json"})
                 return self._send(*offset_setting(d))
+            if u.path == "/api/offset-warmup":
+                try:
+                    n = local_guard.content_length(self.headers); raw = self.rfile.read(min(n, 1000)).decode("utf-8") if n else ""
+                    d = json.loads(raw or "{}")
+                except Exception:
+                    return self._send(400, {"ok": False, "error": "bad json"})
+                if not isinstance(d, dict):
+                    return self._send(400, {"ok": False, "error": "bad json"})
+                return self._send(*warmup_setting(d))
             if u.path == "/api/patterns":
                 try:
                     n = local_guard.content_length(self.headers); raw = self.rfile.read(min(n, 1000)).decode("utf-8") if n else ""
