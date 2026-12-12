@@ -118,7 +118,8 @@ class OffsetCtxTests(unittest.TestCase):
         self.assertIn('id="offsel"', page)
         self.assertIn("<option value='1' selected>+1</option>", page)
         self.assertNotIn("desktop app", page)
-        self.assertIn('"osfx": "-o+1"', page)
+        self.assertIn('"osfx": ""', page)  # the offset is no longer part of the page's suffix: the browser adds it
+        self.assertIn('"off": 1', page)
         self.assertIn('"otag": "(+1)"', page)
         # the samples used for the clock (hourly increases) stay raw
         self.assertEqual(uh.load_samples(c), uh.load_samples(ctx(self.dir / "data")))
